@@ -231,7 +231,10 @@ conn.connect(err => {
 
 ## Multi-service orders and payroll
 
-An order may contain 1–20 distinct services. Each service has one assigned worker.
+An order may contain a hairstyle with optional washing and kuchambua, washing
+alone, kuchambua alone, or washing and kuchambua together. Each category may
+appear once (1–3 services total), and every selected service needs an assigned worker.
+Optional extras start unchecked in mobile checkout.
 The same worker can perform more than one service and can work day and night.
 Service types are `hairdressing`, `washing`, and `kuchambua`; payroll filters by
 work performed, not by a permanent employee role.
@@ -280,3 +283,34 @@ Set GUGU_RUN_MYSQL_TESTS=1 and run `node --test tests/multi-service.integration.
 The integration fixture creates tables and applies migrations in that test database;
 never point it at production. `tests/preview-api.cjs` is a localhost-only test API
 using this same fixture, with SMS disabled, for browser tests.
+
+### Repair the approved 12 December 2026 payroll categories
+
+Live review found company 1, branch 2 has 9 Kuosha Nywele lines (service 98)
+and 15 Kuchambua lines (service 159) on business date 2026-12-12 recorded as
+hairdressing. Their catalog categories have been corrected separately.
+Existing receipt snapshots need the explicit correction below before those
+old lines appear in the Washers and Wachambuzi payroll tabs.
+
+Run on the API host with its database environment, after backing up the database:
+
+```sh
+node scripts/correct-payroll-categories.js --company 1 --branch 2 --date 2026-12-12 --service 98:washing --service 159:kuchambua
+```
+
+The default is a read-only dry run. Review the row count and worker pay amounts.
+If the dry run still reports 24 lines, apply the reviewed correction explicitly:
+
+```sh
+node scripts/correct-payroll-categories.js --company 1 --branch 2 --date 2026-12-12 --service 98:washing --service 159:kuchambua --expected-count 24 --apply
+```
+
+The command locks and updates only the selected company/branch/date/service
+lines currently classified as hairdressing (or legacy NULL). It changes only
+`orders.service_type`, and verifies every other order field is unchanged before
+committing. Prices, worker assignments, pay amounts, receipt numbers and receipt
+header totals are preserved. A changed row count or unexpected catalog category
+aborts the transaction. Do not rerun apply with the old expected count after a
+successful correction; a fresh dry run should report zero remaining lines.
+
+Checks: `node --test tests/payroll-correction.test.js`.

@@ -87,8 +87,8 @@ test('new line prices and payroll categories do not change when catalog settings
   await pool.query("UPDATE hairStyle SET amount=30000, hairDresserAmount=12000, service_type='hairdressing' WHERE id=1");
 });
 test('the same worker can earn in different categories and both shifts', { skip: !enabled }, async () => {
-  await createOrder(pool,input('555555',[{serviceId:2,workerId:1}]),actor);
+  await createOrder(pool,input('555555',[{serviceId:1,workerId:1},{serviceId:2,workerId:1}]),actor);
   await createOrder(pool,{...input('666666',[{serviceId:1,workerId:1}]),managerId:2},{...actor,id:2});
-  const [styling] = await pool.query(queries.getPayroll,[1,1,businessDate(),'hairdressing']); assert.equal(Number(styling[0].totalPay),36000);
+  const [styling] = await pool.query(queries.getPayroll,[1,1,businessDate(),'hairdressing']); assert.equal(Number(styling[0].totalPay),48000);
   const [washing] = await pool.query(queries.getPayroll,[1,1,businessDate(),'washing']); assert.equal(Number(washing.find((row)=>row.workerId===1).totalPay),2000);
 });

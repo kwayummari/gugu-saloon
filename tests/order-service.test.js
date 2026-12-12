@@ -23,3 +23,14 @@ test('business date uses the 8am Tanzania cutoff independently of server timezon
   assert.equal(businessDate(new Date('2026-12-12T04:59:59Z')),'2026-12-11');
   assert.equal(businessDate(new Date('2026-12-12T05:00:00Z')),'2026-12-12');
 });
+
+const { validateServiceCombination } = require('../services/orderService');
+test('hairstyles and standalone washing or kuchambua are supported without duplicate categories', () => {
+  const line = serviceType => ({ serviceType });
+  for (const types of [['washing'], ['kuchambua'], ['washing','kuchambua'], ['hairdressing'], ['hairdressing','washing'], ['hairdressing','kuchambua'], ['hairdressing','washing','kuchambua']]) {
+    assert.doesNotThrow(() => validateServiceCombination(types.map(line)));
+  }
+  for (const types of [[], ['unknown'], ['hairdressing','hairdressing'], ['hairdressing','washing','washing']]) {
+    assert.throws(() => validateServiceCombination(types.map(line)), /at most one hairstyle/);
+  }
+});

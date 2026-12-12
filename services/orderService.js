@@ -28,8 +28,8 @@ function normalizeOrder(input, actor) {
   }
   // Keep existing single-service clients working during rollout.
   if (services === undefined) services = [{ serviceId: input.hairStyleId, workerId: input.hairDresserId }];
-  if (!Array.isArray(services) || services.length < 1 || services.length > 20) {
-    throw new OrderError('Choose between one and twenty services.');
+  if (!Array.isArray(services) || services.length < 1 || services.length > 3) {
+    throw new OrderError('Choose one to three services: hairstyle, washing and/or kuchambua.');
   }
   const items = services.map((item) => ({ serviceId: Number(item?.serviceId), workerId: Number(item?.workerId) }));
   if (items.some((item) => !positiveId(item.serviceId) || !positiveId(item.workerId))
@@ -50,6 +50,12 @@ function cents(value) {
   return amount;
 }
 const decimal = (amount) => (amount / 100).toFixed(2);
+function validateServiceCombination(lines) {
+  const count = (type) => lines.filter(line => line.serviceType === type).length;
+  if (lines.length < 1 || lines.some(line => !SERVICE_TYPES.includes(line.serviceType)) || count('hairdressing') > 1 || count('washing') > 1 || count('kuchambua') > 1 || lines.length > 3) {
+    throw new OrderError('Choose at most one hairstyle, one washing and one kuchambua service. Each selected service needs an assigned worker.');
+  }
+}
 function businessDate(now = new Date()) {
   // Salon business days run from 08:00 EAT to 07:59 EAT, independently of host timezone.
   const shifted = new Date(now.getTime() + 3 * 3600000 - 8 * 3600000);
@@ -109,6 +115,7 @@ async function createOrder(pool, input, actor) {
       lines.push({ ...item, name: service.name, workerName: service.workerName, serviceType: service.service_type,
         amount, workerAmount, officeAmount: cents(service.officeAmount), costOfHair: cents(service.costOfHair ?? 0), beadsAmount: cents(service.vishanga ?? 0) });
     }
+    validateServiceCombination(lines);
     const date = businessDate();
     const total = lines.reduce((sum, line) => sum + line.amount, 0);
     const [header] = await connection.query(`INSERT INTO order_receipts
@@ -136,4 +143,4 @@ async function createOrder(pool, input, actor) {
     throw error;
   } finally { connection.release(); }
 }
-module.exports = { createOrder, normalizeOrder, businessDate, cents, OrderError, SERVICE_TYPES };
+module.exports = { createOrder, normalizeOrder, businessDate, cents, OrderError, SERVICE_TYPES, validateServiceCombination };
