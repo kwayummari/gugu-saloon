@@ -59,17 +59,21 @@ const getOrdersByRange = async (req, res) => {
         actualExpenses = row.actualExpenses;
         overallTotalAmountPaid = row.overallTotalAmountPaid;
       }
-      if (!hairDresserDict[row.hairDresserName]) {
-        hairDresserDict[row.hairDresserName] = {
+      if (!hairDresserDict[row.hairDresserId]) {
+        hairDresserDict[row.hairDresserId] = {
           hairDresserName: row.hairDresserName,
+            workerId: row.hairDresserId,
           totalHairDresserAmount: row.totalHairDresserAmount,
           totalOfficeAmount: row.totalOfficeAmount,
           overallTotalAmountPaid: row.overallTotalAmountPaid,
           orders: []
         };
       }
-      hairDresserDict[row.hairDresserName].orders.push({
+      hairDresserDict[row.hairDresserId].orders.push({
         name: row.orderName,
+          orderLineId: row.orderLineId,
+          serviceType: row.serviceType,
+          serviceName: row.serviceName,
         date: row.orderDate,
         receiptNumber: row.receiptNumber,
         description: row.description,

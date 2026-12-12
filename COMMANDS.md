@@ -228,3 +228,55 @@ conn.connect(err => {
 
 **Keep this file handy for quick reference!** 📚
 
+
+## Multi-service orders and payroll
+
+An order may contain 1–20 distinct services. Each service has one assigned worker.
+The same worker can perform more than one service and can work day and night.
+Service types are `hairdressing`, `washing`, and `kuchambua`; payroll filters by
+work performed, not by a permanent employee role.
+
+Rollout order:
+1. Back up the production database and run the pending migrations, including
+   `012_add_hairdresser_registration_date.sql` and `013_multi_service_orders.sql`.
+2. Deploy the API, then the admin frontend and mobile app. Existing one-service
+   API clients remain supported. Do not deploy the updated queries before the migration.
+3. In admin Services, create or classify washing and kuchambua services and set
+   their actual prices and worker pay. Existing services stay under hairdressing;
+   no service prices are assumed or seeded by this migration.
+4. Register workers using Add Worker. Use each worker's service assignments to
+   enable/disable which services they may perform. Eligibility applies to both shifts.
+
+`POST /api/addOrder` accepts customer name/phone, companyId, branchId,
+managerId, a six-digit randomNumber (receipt), a stable requestId, and:
+
+```json
+{
+  "services": [
+    { "serviceId": 1, "workerId": 1 },
+    { "serviceId": 2, "workerId": 2 },
+    { "serviceId": 3, "workerId": 3 }
+  ]
+}
+```
+
+Form clients may JSON-encode the services field. The API takes prices and pay
+from service settings, validates branch and enabled assignments, saves all lines
+in a transaction, and returns one receipt with services and totalAmount. Retrying
+an identical requestId/receipt retrieves the saved receipt without duplicate pay
+or SMS. Customer counts and shift order counts count one receipt, while revenue
+and worker pay sum all service lines. New price/pay snapshots survive catalog edits.
+Legacy orders retain their existing pricing behavior and appear in Hairdressers payroll.
+
+`POST /api/getPayroll` accepts companyId, branchId, date (`YYYY-MM-DD`), and
+serviceType (`hairdressing`, `washing`, or `kuchambua`). It includes both shifts.
+Responses include workerId, workerName, totalPay, serviceCount, date, serviceType,
+plus the old hairdresser field aliases for older clients.
+
+Unit checks: `node --test tests/order-service.test.js`.
+Integration checks require a fresh, isolated MySQL 8 container bound only to
+127.0.0.1:33317 with database gugu_test and test-only password gugu-test-only.
+Set GUGU_RUN_MYSQL_TESTS=1 and run `node --test tests/multi-service.integration.test.js`.
+The integration fixture creates tables and applies migrations in that test database;
+never point it at production. `tests/preview-api.cjs` is a localhost-only test API
+using this same fixture, with SMS disabled, for browser tests.

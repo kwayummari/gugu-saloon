@@ -16,7 +16,7 @@ INNER JOIN roles ON user.role = roles.id
 WHERE user.role != 1 AND user.companyId = '1';
 `,
   getAllCustomersCount: `
-SELECT COUNT(*) AS customerCount
+SELECT COUNT(DISTINCT COALESCE(o.order_id, -o.id)) AS customerCount
 FROM orders o
 LEFT JOIN shifts sh ON o.shift_id = sh.id
 WHERE DATE(o.date) BETWEEN ? AND ?
@@ -25,22 +25,13 @@ WHERE DATE(o.date) BETWEEN ? AND ?
   AND COALESCE(sh.shift_type, 'full_day') IN (?)
 `,
 
-  getAllCustomers: `
-    SELECT
-        o.name AS orderName,
-        o.date,
-        o.phone,
-        hs.name AS hairStyleName,
-        hs.amount AS hairStyleAmount
-    FROM
-        orders o
-    JOIN
-        hairStyle hs ON o.hairStyleId = hs.id
-    WHERE
-        o.companyId = ? AND o.branchId = ?
-    ORDER BY
-        hs.name ASC, o.date DESC;
-`,
+  getAllCustomers: `SELECT MIN(o.name) AS orderName, MIN(o.date) AS date, MIN(o.phone) AS phone,
+    GROUP_CONCAT(hs.name ORDER BY o.id SEPARATOR ', ') AS hairStyleName,
+    SUM(hs.amount) AS hairStyleAmount, MIN(o.receiptNumber) AS receiptNumber
+    FROM orders o JOIN order_service_prices hs ON hs.order_line_id = o.id
+    WHERE o.companyId = ? AND o.branchId = ?
+    GROUP BY COALESCE(o.order_id, -o.id)
+    ORDER BY MIN(o.date) DESC, MIN(o.id) DESC`,
   getUserById: "SELECT * FROM hairdresser WHERE id = ?",
   login: "SELECT * FROM user WHERE email = ? OR phone = ?",
   loginHairDresser: "SELECT * FROM hairdresser WHERE name = ? OR email = ? OR phone = ?",
@@ -114,11 +105,11 @@ WHERE DATE(o.date) BETWEEN ? AND ?
   get_inventory: "SELECT * FROM inventory WHERE id = ?",
   getHairDresser:
     "SELECT * FROM hairdresser WHERE companyId = ? AND branchId = ?",
-  getHairDresserById: `SELECT hairDressing.*, hairdresser.name AS hairDresserName
-  FROM hairDressing
-  INNER JOIN hairdresser ON hairDressing.hairDresserId = hairdresser.id
-  WHERE hairDressing.hairStyleId = ?
-  `,
+  getHairDresserById: `SELECT assignment.*, assignment.hairdresserId AS hairdresserId, w.name AS hairDresserName
+    FROM hairDressing assignment JOIN hairdresser w ON w.id = assignment.hairdresserId
+    JOIN hairStyle s ON s.id = assignment.hairStyleId AND s.branchId = w.branchId AND s.companyId = w.companyId
+    WHERE assignment.hairStyleId = ? AND assignment.status = 1 AND w.companyId = ? AND w.branchId = ?`,
+
   check_hairdresser_existence:
     "SELECT * FROM hairdresser WHERE name = ? AND branchId = ? AND companyId = ? LIMIT 1",
   check_edit_hairdresser_existence:
@@ -150,24 +141,15 @@ WHERE DATE(o.date) BETWEEN ? AND ?
     "SELECT * FROM hairStyle WHERE name = ? AND id = ? LIMIT 1",
   edit_Hairstyle: `UPDATE hairStyle SET name = ?, amount = ?, description = ?, officeAmount = ?, hairDresserAmount = ?, costOfHair = ?, vishanga = ?, remainderAmount = ?, branchId = ? WHERE id = ?`,
   getHairStyles: "SELECT * FROM hairStyle WHERE companyId = ? AND branchId = ?",
-  getPayroll: `SELECT
-    o.hairDresserId,
-    o.date,
-    h.name AS hairDresserName,
-    CAST(SUM(hs.hairDresserAmount) AS UNSIGNED) AS totalHairDresserAmount
-    FROM
-        orders o
-    JOIN 
-        hairdresser h ON o.hairDresserId = h.id
-    JOIN 
-        hairStyle hs ON o.hairStyleId = hs.id
-    WHERE 
-        o.companyId = ? AND o.branchId = ? AND o.date = ?
-    GROUP BY 
-        o.hairDresserId, h.name, o.date
-    ORDER BY 
-        h.name ASC;
-    `,
+  getPayroll: `SELECT o.hairDresserId, o.hairDresserId AS workerId, DATE_FORMAT(o.date, '%Y-%m-%d') AS date,
+    h.name AS hairDresserName, h.name AS workerName, hs.service_type AS serviceType,
+    SUM(hs.hairDresserAmount) AS totalHairDresserAmount, SUM(hs.hairDresserAmount) AS totalPay,
+    COUNT(*) AS serviceCount
+    FROM orders o JOIN hairdresser h ON o.hairDresserId = h.id
+    JOIN order_service_prices hs ON hs.order_line_id = o.id
+    WHERE o.companyId = ? AND o.branchId = ? AND o.date = ? AND hs.service_type = ?
+    GROUP BY o.hairDresserId, h.name, o.date, hs.service_type ORDER BY h.name ASC`,
+
   //     performReconciliation: `DELETE FROM orders
   // WHERE id NOT IN (
   //     SELECT id FROM (
@@ -184,6 +166,7 @@ WHERE DATE(o.date) BETWEEN ? AND ?
 
   getOrders: `WITH OrderDetails AS (
     SELECT
+        o.id AS orderLineId, hs.service_type AS serviceType, hs.name AS serviceName,
         o.hairDresserId,
         o.name AS orderName,
         o.date AS orderDate,
@@ -196,8 +179,7 @@ WHERE DATE(o.date) BETWEEN ? AND ?
         hs.name AS hairstyleName
     FROM
         orders o
-    JOIN
-        hairStyle hs ON o.hairstyleId = hs.id
+    JOIN order_service_prices hs ON o.id = hs.order_line_id
     LEFT JOIN
         shifts sh ON o.shift_id = sh.id
     WHERE
@@ -206,7 +188,7 @@ WHERE DATE(o.date) BETWEEN ? AND ?
         AND COALESCE(sh.shift_type, 'full_day') IN (?)  -- Condition for orderStatus
         AND DATE(o.date) BETWEEN ? AND ?  -- Use startDate and endDate
     GROUP BY
-        o.receiptNumber, o.hairDresserId, o.name, o.date, hs.HairDresserAmount,
+        o.id, hs.service_type, hs.name, o.receiptNumber, o.hairDresserId, o.name, o.date, hs.HairDresserAmount,
         hs.officeAmount, hs.description, hs.costOfHair, hs.vishanga, hs.name
 ),
 HairDresserAggregates AS (
@@ -217,8 +199,7 @@ HairDresserAggregates AS (
         SUM(hs.officeAmount) AS totalOfficeAmount
     FROM
         orders o
-    JOIN
-        hairStyle hs ON o.hairstyleId = hs.id
+    JOIN order_service_prices hs ON o.id = hs.order_line_id
     JOIN
         hairdresser hd ON o.hairDresserId = hd.id
     LEFT JOIN
@@ -240,8 +221,7 @@ TotalOfficeAmount AS (
         SUM(hs.amount) AS overallTotalAmountPaid
     FROM
         orders o
-    JOIN
-        hairStyle hs ON o.hairstyleId = hs.id
+    JOIN order_service_prices hs ON o.id = hs.order_line_id
     LEFT JOIN
         shifts sh ON o.shift_id = sh.id
     WHERE
@@ -261,6 +241,7 @@ TotalExpenses AS (
         AND DATE(e.date) BETWEEN ? AND ?  -- Use startDate and endDate
 )
 SELECT DISTINCT
+    od.orderLineId, od.serviceType, od.serviceName, ha.hairDresserId,
     ha.hairDresserName,
     ha.totalHairDresserAmount,
     ha.totalOfficeAmount,
@@ -292,7 +273,8 @@ ORDER BY
     ha.hairDresserName, od.orderDate;
 `,
   getOrdersByRange: `WITH OrderDetails AS (
-    SELECT 
+    SELECT
+        o.id AS orderLineId, hs.service_type AS serviceType, hs.name AS serviceName,
         o.hairDresserId,
         o.name AS orderName,
         o.date AS orderDate,
@@ -304,8 +286,7 @@ ORDER BY
         hs.vishanga
     FROM
         orders o
-    JOIN
-        hairStyle hs ON o.hairstyleId = hs.id
+    JOIN order_service_prices hs ON o.id = hs.order_line_id
     LEFT JOIN
         shifts sh ON o.shift_id = sh.id
     WHERE
@@ -314,7 +295,7 @@ ORDER BY
         AND COALESCE(sh.shift_type, 'full_day') IN (?)
         AND o.date BETWEEN ? AND ?
     GROUP BY
-        o.receiptNumber, o.hairDresserId, o.name, o.date, hs.hairDresserAmount,
+        o.id, hs.service_type, hs.name, o.receiptNumber, o.hairDresserId, o.name, o.date, hs.hairDresserAmount,
         hs.officeAmount, hs.description, hs.costOfHair, hs.vishanga
 ),
 HairDresserAggregates AS (
@@ -325,8 +306,7 @@ HairDresserAggregates AS (
         SUM(hs.officeAmount) AS totalOfficeAmount
     FROM
         orders o
-    JOIN
-        hairStyle hs ON o.hairstyleId = hs.id
+    JOIN order_service_prices hs ON o.id = hs.order_line_id
     JOIN
         hairdresser hd ON o.hairDresserId = hd.id
     LEFT JOIN
@@ -348,8 +328,7 @@ TotalOfficeAmount AS (
         SUM(hs.amount) AS overallTotalAmountPaid
     FROM
         orders o
-    JOIN
-        hairStyle hs ON o.hairstyleId = hs.id
+    JOIN order_service_prices hs ON o.id = hs.order_line_id
     LEFT JOIN
         shifts sh ON o.shift_id = sh.id
     WHERE
@@ -369,6 +348,7 @@ ExpensesTotal AS (
         AND e.date BETWEEN ? AND ?
 )
 SELECT DISTINCT
+    od.orderLineId, od.serviceType, od.serviceName, ha.hairDresserId,
     ha.hairDresserName,
     ha.totalHairDresserAmount,
     ha.totalOfficeAmount,
@@ -495,14 +475,14 @@ AND DATE(expenses.date) = CURDATE();
     WHERE id = ?`,
 
   getShiftStatistics: `SELECT 
-    COUNT(o.id) as orderCount,
+    COUNT(DISTINCT COALESCE(o.order_id, -o.id)) as orderCount,
     COALESCE(SUM(hs.amount), 0) as totalRevenue,
     COALESCE(SUM(hs.hairDresserAmount), 0) as totalHairDresserAmount,
     COALESCE(SUM(hs.officeAmount), 0) as totalOfficeAmount,
     COALESCE(SUM(hs.costOfHair), 0) as totalCostOfHair,
     COALESCE(SUM(hs.vishanga), 0) as totalVishanga
     FROM orders o
-    JOIN hairStyle hs ON o.hairStyleId = hs.id
+    JOIN order_service_prices hs ON o.id = hs.order_line_id
     WHERE o.shift_id = ?`,
 
   getShiftExpenses: `SELECT COALESCE(SUM(amount), 0) as totalExpenses 
@@ -513,7 +493,7 @@ AND DATE(expenses.date) = CURDATE();
 
   getCurrentShiftOrders: `SELECT o.*, hs.name as hairStyleName, hs.amount, hd.name as hairDresserName
     FROM orders o
-    JOIN hairStyle hs ON o.hairStyleId = hs.id
+    JOIN order_service_prices hs ON o.id = hs.order_line_id
     JOIN hairdresser hd ON o.hairDresserId = hd.id
     WHERE o.shift_id = ?
     ORDER BY o.created_at DESC`

@@ -84,9 +84,10 @@ const getOrders = async (req, res) => {
         }
 
         // Populate hairdresser details
-        if (!hairDresserDict[row.hairDresserName]) {
-          hairDresserDict[row.hairDresserName] = {
+        if (!hairDresserDict[row.hairDresserId]) {
+          hairDresserDict[row.hairDresserId] = {
             hairDresserName: row.hairDresserName,
+            workerId: row.hairDresserId,
             totalHairDresserAmount: row.totalHairDresserAmount,
             totalOfficeAmount: row.totalOfficeAmount,
             overallTotalAmountPaid: row.overallTotalAmountPaid,
@@ -94,14 +95,17 @@ const getOrders = async (req, res) => {
           };
         }
 
-        hairDresserDict[row.hairDresserName].orderNames.push({
+        hairDresserDict[row.hairDresserId].orderNames.push({
           name: row.orderName,
+          orderLineId: row.orderLineId,
+          serviceType: row.serviceType,
+          serviceName: row.serviceName,
           date: row.orderDate,
           hairstyleName: row.hairstyleName,
           description: row.description,
           costOfHair: row.costOfHair,
           vishanga: row.vishanga,
-          hairDresserAmount: row.HairDresserAmount,
+          hairDresserAmount: row.HairDresserAmount ?? row.hairDresserAmount,
           officeAmount: row.officeAmount,
           receiptNumber: row.receiptNumber,
         });
