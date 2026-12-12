@@ -1,3 +1,4 @@
+const { workerRoleSql } = require('./workerRoles');
 const { createHash } = require('node:crypto');
 
 const SERVICE_TYPES = ['hairdressing', 'washing', 'kuchambua'];
@@ -103,9 +104,8 @@ async function createOrder(pool, input, actor) {
     const lines = [];
     for (const item of order.items) {
       const [services] = await connection.query(`SELECT s.*, w.name AS workerName FROM hairStyle s
-        JOIN hairDressing assignment ON assignment.hairStyleId = s.id AND assignment.hairdresserId = ? AND assignment.status = 1
-        JOIN hairdresser w ON w.id = assignment.hairdresserId AND w.branchId = s.branchId AND w.companyId = s.companyId
-        WHERE s.id = ? AND s.companyId = ? AND s.branchId = ? LIMIT 1 FOR UPDATE`,
+        JOIN hairdresser w ON w.id = ? AND w.branchId = s.branchId AND w.companyId = s.companyId
+        WHERE s.id = ? AND s.companyId = ? AND s.branchId = ? AND w.worker_role = ${workerRoleSql()} LIMIT 1 FOR UPDATE`,
       [item.workerId, item.serviceId, order.companyId, order.branchId]);
       const service = services[0];
       if (!service) throw new OrderError('A selected service or worker is unavailable at this branch. Refresh and select again.');

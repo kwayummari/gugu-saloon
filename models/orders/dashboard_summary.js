@@ -1,0 +1,28 @@
+const { timedQuery } = require('../../database/timed_query');
+const connectionPoolWithRetry = require('../../database/db_connection');
+const { reportFilters } = require('../../services/requestFilters');
+// Aggregate in the database; never send receipt lines or worker-service lists for dashboard counts.
+const summaryQuery = `SELECT sales.*, costs.expenses, staff.staff FROM
+  (SELECT COUNT(DISTINCT COALESCE(o.order_id, -o.id)) AS customers,
+    COALESCE(SUM(p.amount),0) AS revenue, COALESCE(SUM(p.hairDresserAmount),0) AS pay,
+    COALESCE(SUM(p.officeAmount),0) AS office
+    FROM orders o JOIN order_service_prices p ON p.order_line_id=o.id
+    LEFT JOIN shifts sh ON sh.id=o.shift_id
+    WHERE o.companyId=? AND o.branchId=? AND o.date >= ? AND o.date < DATE_ADD(?, INTERVAL 1 DAY)
+    AND COALESCE(sh.shift_type,'full_day') IN (?)) sales
+  CROSS JOIN (SELECT COALESCE(SUM(amount),0) AS expenses FROM expenses
+    WHERE companyId=? AND branchId=? AND date >= ? AND date < DATE_ADD(?, INTERVAL 1 DAY)) costs
+  CROSS JOIN (SELECT COUNT(*) AS staff FROM hairdresser WHERE companyId=? AND branchId=?) staff`;
+async function dashboardSummary(req, res) {
+  try {
+    const { companyId:c, branchId:b, startDate:s, endDate:e, shiftTypes:t } = reportFilters(req);
+    const rawPool = (await connectionPoolWithRetry()).promise();
+    const pool = { query: (sql, params) => timedQuery(rawPool, sql, params, 'dashboard_summary') };
+    const [[summary]] = await pool.query(summaryQuery, [c,b,s,e,t,c,b,s,e,c,b]);
+    res.status(200).json({ message: 'Dashboard summary fetched successfully', summary });
+  } catch (error) {
+    if (!error.status) console.error('Dashboard summary failed:', error.message);
+    res.status(error.status || 500).json({ message: error.status ? error.message : 'Unable to load dashboard summary.' });
+  }
+}
+module.exports = { dashboardSummary, summaryQuery };

@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const mysql = require('mysql2');
 const dotenv = require('dotenv');
+const { positiveInteger } = require('./pool_config');
 
 // Load environment variables
 dotenv.config();
@@ -18,6 +19,8 @@ dotenv.config();
 // Database configuration
 const dbConfig = {
     host: process.env.DB_HOST || 'localhost',
+    port: positiveInteger(process.env.DB_PORT, 3306, 65535),
+    connectTimeout: positiveInteger(process.env.DB_CONNECT_TIMEOUT_MS, 10000),
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'gugu',

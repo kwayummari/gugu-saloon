@@ -247,8 +247,9 @@ Rollout order:
 3. In admin Services, create or classify washing and kuchambua services and set
    their actual prices and worker pay. Existing services stay under hairdressing;
    no service prices are assumed or seeded by this migration.
-4. Register workers using Add Worker. Use each worker's service assignments to
-   enable/disable which services they may perform. Eligibility applies to both shifts.
+4. Register workers using Add Worker and choose exactly one role. Hairdressers
+   appear for every hairstyle, washers only for washing, and wachambuzi only
+   for kuchambua, within their branch and on both shifts.
 
 `POST /api/addOrder` accepts customer name/phone, companyId, branchId,
 managerId, a six-digit randomNumber (receipt), a stable requestId, and:
@@ -264,7 +265,7 @@ managerId, a six-digit randomNumber (receipt), a stable requestId, and:
 ```
 
 Form clients may JSON-encode the services field. The API takes prices and pay
-from service settings, validates branch and enabled assignments, saves all lines
+from service settings, validates branch and the matching worker role, saves all lines
 in a transaction, and returns one receipt with services and totalAmount. Retrying
 an identical requestId/receipt retrieves the saved receipt without duplicate pay
 or SMS. Customer counts and shift order counts count one receipt, while revenue
@@ -314,3 +315,62 @@ aborts the transaction. Do not rerun apply with the old expected count after a
 successful correction; a fresh dry run should report zero remaining lines.
 
 Checks: `node --test tests/payroll-correction.test.js`.
+
+## Single worker roles
+
+Run migration 014_worker_roles.sql before deploying the role-aware API and admin.
+Each worker has exactly one worker_role: hairdresser, washer, or mchambuzi.
+Admin Add Worker and Edit Worker submit workerRole with one of those values.
+Existing workers default to hairdresser; review and reclassify washers and
+wachambuzi in admin. No historical order or payroll snapshot is reclassified.
+Worker availability is automatic for every service matching the one worker role,
+within the same company and branch. Legacy per-service assignments and their
+enable/disable flags do not restrict role-based availability. Mobile worker lists
+and order creation both enforce this rule. Both shifts remain eligible.
+Role validation checks: node --test tests/worker-roles.test.js. The isolated
+MySQL integration fixture also checks role filtering, registration, edits and
+historical payroll preservation.
+
+## API performance rollout
+
+1. Prepare the API release with npm ci (or rebuild its Docker image), back up the
+   database, and run pending migrations with node database/migrate.js.
+   Migration 014 adds worker roles; 015 adds lookup and pagination indexes. Run
+   index creation during a quiet period: table size and MySQL version determine
+   the time and locking required. Migration 015 can resume after partial completion.
+2. Deploy/restart the API before deploying the updated admin. The new admin uses
+   POST /api/getDashboardSummary and server-side worker/customer pagination.
+   Existing mobile endpoints and unpaginated response fields remain supported.
+   The native bcrypt binary is installed for the host platform rather than
+   tracked in Git. Install dependencies before starting the new release.
+   The existing .dockerignore excludes local node_modules from image builds.
+3. Configure DB_CONNECTION_LIMIT (default 10), DB_QUEUE_LIMIT (100),
+   DB_CONNECT_TIMEOUT_MS (10000), DB_READ_TIMEOUT_MS (10000 for optimized reads),
+   and optional DB_PORT (3306). The old misleading
+   DB_CONNECTION_TIMEOUT setting is no longer used as a connection count.
+   Keep total pool connections across all API processes within database capacity.
+4. Slow requests and optimized read queries log durations without bound values.
+   API_SLOW_REQUEST_MS defaults to 1000; DB_SLOW_QUERY_MS defaults to 500.
+   Access logs also include response time. Inspect p50/p95 latency, slow-query
+   logs, connection use and lock waits after rollout; fixture timings are not
+   production capacity measurements.
+
+The summary accepts companyId, branchId, startDate, endDate, orderStatus and
+returns summary { revenue, pay, office, expenses, customers, staff }. Revenue and
+pay follow the selected day/full-day or night shift. Expenses include both shifts.
+Customer visits count receipts once, including legacy single-line receipts.
+Date-range filters include the entire end date for both DATE and DATETIME columns.
+
+getHairDresser accepts optional page, pageSize (1-100), search and sort
+(az, za, newest, oldest). includeServices:false avoids embedding service lists.
+Without pagination, old clients still receive hairDressers with hairDressing.
+getAllCustomers accepts optional page/pageSize, date, search and sort
+(name/phone/style/date/amount:asc or :desc); it groups whole receipts before
+filtering/paging so multiple services do not become duplicate customer visits.
+Paginated responses add pagination { page, pageSize, total, totalPages }.
+
+Checks: node --test tests/api-performance.test.js tests/order-service.test.js
+ tests/worker-roles.test.js tests/payroll-correction.test.js
+Run the existing isolated MySQL integration suite for real SQL/HTTP verification.
+It also reruns migration 015 and checks mobile form requests against admin JSON
+requests, duplicate-safe checkout, role eligibility, payroll, reports and summaries.

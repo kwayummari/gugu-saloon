@@ -9,7 +9,10 @@ const swaggerUi = require('swagger-ui-express');
 const swaggerJsDoc = require('swagger-jsdoc');
 const dotenv = require('dotenv');
 
+const { positiveInteger } = require('./database/pool_config');
+const { requestTiming } = require('./middleware/performance');
 const app = express();
+app.use(requestTiming);
 dotenv.config();
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
@@ -65,7 +68,7 @@ const limiter = rateLimit({
 });
 app.use(limiter);
 
-app.use(morgan('combined'));
+app.use(morgan(':method :url :status :res[content-length] - :response-time ms'));
 
 const swaggerOptions = {
   swaggerDefinition: {
@@ -92,9 +95,9 @@ app.get('/', (req, res) => {
 });
 
 const PORT = process.env.API_PORT;
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`Server is running on port ${PORT}`);
 });
 
-PORT.keepAliveTimeout = process.env.API_KEEPALIVETIMEOUT;
-PORT.headersTimeout = process.env.API_HEADERSTIMEOUT; 
+server.keepAliveTimeout = positiveInteger(process.env.API_KEEPALIVETIMEOUT, 5000);
+server.headersTimeout = Math.max(server.keepAliveTimeout + 1000, positiveInteger(process.env.API_HEADERSTIMEOUT, 60000));

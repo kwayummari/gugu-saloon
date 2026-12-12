@@ -45,9 +45,7 @@ function handler(editing) {
           (name, amount, description, officeAmount, hairDresserAmount, costOfHair, vishanga, remainderAmount, branchId, companyId, service_type)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, values);
         serviceId = result.insertId;
-        // Match existing registration behavior: workers can be enabled/disabled per service in admin.
-        await connection.query(`INSERT INTO hairDressing (hairStyleId, hairdresserId, status)
-          SELECT ?, id, 1 FROM hairdresser WHERE companyId = ? AND branchId = ?`, [serviceId, companyId, branchId]);
+
       }
       await connection.commit();
       res.status(200).json({ message: editing ? 'Service updated successfully' : 'Service created successfully', serviceId });

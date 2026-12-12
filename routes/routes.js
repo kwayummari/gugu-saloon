@@ -1,8 +1,8 @@
 const express = require('express');
 const router = express.Router();
+const { dashboardSummary } = require('../models/orders/dashboard_summary');
 const { authenticateToken } = require('../middleware/auth');
 const { validateLogin, loginUser } = require('../models/authentication/login');
-const { validateLoginHairDresser, loginHairDresser } = require('../models/authentication/loginHairDresser');
 const { validateUser, registerUser } = require('../models/authentication/register_user');
 const getUsers = require('../models/authentication/get_users');
 const getPermissions = require('../models/permissions/get_permission')
@@ -17,9 +17,6 @@ const getBranches = require('../models/branch/get_branch')
 const getRoles = require('../models/roles/get_all_roles')
 const deleteUserById = require('../models/authentication/delete_user')
 const deleteHairDresser = require('../models/hairdresser/delete_hairdresser')
-const updatesHairDressing = require('../models/hairdresser/update_hairdressing')
-const delete_hairdresser_hairstyling = require('../models/hairdresser/delete_hairdresser-hairstyling')
-const disableHairDressing = require('../models/hairdresser/disable_hairdresser')
 const { validateRole, registerRole } = require('../models/roles/add_roles');
 const { validateExpenseType, registerExpenseType } = require('../models/orders/add_expenses_type');
 const { validateEditRole, editRole } = require('../models/roles/edit_role');
@@ -48,7 +45,6 @@ const { validateHairStyle, registerHairStyle } = require('../models/misuko/add_m
 const getAllHairStyle = require('../models/misuko/get_misuko_by_id');
 const getAllHairStyles = require('../models/misuko/get_all_misuko');
 const getPayrolls = require('../models/orders/payroll');
-const performReconciliation = require('../models/orders/reconciliation');
 const getAllOrders = require('../models/orders/get_all_order');
 const getAllOrdersByRange = require('../models/orders/get_all_order_by_range');
 const getExpensesByRange = require('../models/orders/get_expenses_by_range');
@@ -56,7 +52,6 @@ const getExpensesType = require('../models/orders/get_expense_type');
 const deleteHairStyles = require('../models/misuko/delete_misuko');
 const { validateEditMsuko, editMsuko } = require('../models/misuko/edit_msuko');
 const { validateEditHairDresser, editHairDresser } = require('../models/hairdresser/edit_hairdresser');
-const { validateHairdressers, postHairDresser } = require('../models/hairdresser/post_hairdresser');
 const getHairDressings = require('../models/hairdresser/get_hairdressing');
 const getHairDressings2 = require('../models/hairdresser/get_hairdressing2');
 const { validateOrderFields, registerOrder } = require('../models/orders/add_order');
@@ -68,7 +63,6 @@ const { validateExpenses, addExpenses } = require('../models/expenses/add_expens
 // PUBLIC ROUTES (No Authentication Required)
 // ==========================================
 router.post('/login', validateLogin, loginUser);
-// router.post('/loginHairDresser', validateLoginHairDresser, loginHairDresser); // DISABLED - Use /login instead
 router.post('/register_user', validateUser, registerUser);
 
 // ==========================================
@@ -126,14 +120,13 @@ router.post('/getHairDresserById', authenticateToken, getAllHairDresserByIds.get
 router.post('/register_hairdresser', authenticateToken, validateHairdresser, registerHairDresser);
 router.post('/edit_hairDresser', authenticateToken, validateEditHairDresser, editHairDresser);
 router.post('/deleteHairDresser', authenticateToken, deleteHairDresser.deleteHairDresser);
-router.post('/post_hairDresser', authenticateToken, validateHairdressers, postHairDresser);
-router.post('/disable_hairdressing', authenticateToken, disableHairDressing.disableHairdressing);
 
+// Legacy mutations cannot change role-based availability. Read endpoints remain supported.
+for (const endpoint of ["post_hairDresser","disable_hairdressing","updateHairDressingStatus","delete_hairdresser_hairstyling"]) router.post('/'+endpoint, authenticateToken, (req,res)=>
+  res.status(410).json({message:'Worker availability is automatic by role. Edit the worker role instead.'}));
 // Hairdressing (Services Assignment)
 router.post('/getHairDressing', authenticateToken, getHairDressings.getHairDressing);
 router.post('/getHairDressing2', authenticateToken, getHairDressings2.getHairDressing2);
-router.post('/updateHairDressingStatus', authenticateToken, updatesHairDressing.updateHairDressing);
-router.post('/delete_hairdresser_hairstyling', authenticateToken, delete_hairdresser_hairstyling.delete_hairdresser_hairstyling);
 
 // Hairstyles (Services/Products)
 router.post('/getHairStyle', authenticateToken, getAllHairStyle.getMisukoById);
@@ -142,11 +135,12 @@ router.post('/register_hairStyle', authenticateToken, validateHairStyle, registe
 router.post('/edit_hairStyle', authenticateToken, validateEditMsuko, editMsuko);
 router.post('/deleteHairStyle', authenticateToken, deleteHairStyles.deleteMisuko);
 
+router.post('/reconciliation', authenticateToken, (req,res)=>res.status(410).json({message:'Orders are reconciled automatically by receipt and request ID.'}));
 // Orders & Transactions
 router.post('/addOrder', authenticateToken, validateOrderFields, registerOrder);
+router.post('/getDashboardSummary', authenticateToken, dashboardSummary);
 router.post('/getOrders', authenticateToken, getAllOrders.getOrders);
 router.post('/getOrdersByRange', authenticateToken, getAllOrdersByRange.getOrdersByRange);
-router.post('/reconciliation', authenticateToken, performReconciliation.reconciliation);
 
 // Expenses
 router.post('/getExpenses', authenticateToken, getExpenses.getExpenses);

@@ -1,3 +1,29 @@
+const { workerRoleSql } = require('../services/workerRoles');
+// Shared SQL keeps daily and date-range report calculations identical.
+const orderReportQuery = `WITH FilteredOrders AS (
+ SELECT o.id AS orderLineId, o.hairDresserId, hd.name AS hairDresserName,
+ o.name AS orderName, o.date AS orderDate, o.receiptNumber,
+ p.service_type AS serviceType, p.name AS serviceName, p.name AS hairstyleName,
+ p.hairDresserAmount, p.officeAmount, p.description, p.costOfHair, p.vishanga, p.amount
+ FROM orders o JOIN order_service_prices p ON p.order_line_id=o.id
+ JOIN hairdresser hd ON hd.id=o.hairDresserId LEFT JOIN shifts sh ON sh.id=o.shift_id
+ WHERE o.companyId=? AND o.branchId=? AND COALESCE(sh.shift_type,'full_day') IN (?)
+ AND o.date >= ? AND o.date < DATE_ADD(?, INTERVAL 1 DAY)
+), ExpensesTotal AS (
+ SELECT COALESCE(SUM(amount),0) AS actualExpenses FROM expenses
+ WHERE companyId=? AND branchId=? AND date >= ? AND date < DATE_ADD(?, INTERVAL 1 DAY)
+)
+SELECT f.*,
+ SUM(hairDresserAmount) OVER (PARTITION BY hairDresserId) AS totalHairDresserAmount,
+ SUM(officeAmount) OVER (PARTITION BY hairDresserId) AS totalOfficeAmount,
+ COALESCE(SUM(officeAmount) OVER (),0) AS overallTotalOfficeAmount,
+ COALESCE(SUM(hairDresserAmount) OVER (),0) AS overallTotalHairDresserAmount,
+ COALESCE(SUM(costOfHair) OVER (),0) AS overallTotalCostOfHair, COALESCE(SUM(vishanga) OVER (),0) AS overallTotalVishanga,
+ COALESCE(SUM(amount) OVER (),0) AS overallTotalAmountPaid,
+ e.actualExpenses, e.actualExpenses AS overallTotalExpenses,
+ COALESCE(SUM(officeAmount) OVER (),0) - e.actualExpenses AS actualTotalProfit
+ FROM ExpensesTotal e LEFT JOIN FilteredOrders f ON TRUE ORDER BY hairDresserName,orderDate,orderLineId`;
+
 const queries = {
   getAllUsers: `
   SELECT user.*, branch.name AS branch_name, roles.name AS role_name
@@ -19,7 +45,7 @@ WHERE user.role != 1 AND user.companyId = '1';
 SELECT COUNT(DISTINCT COALESCE(o.order_id, -o.id)) AS customerCount
 FROM orders o
 LEFT JOIN shifts sh ON o.shift_id = sh.id
-WHERE DATE(o.date) BETWEEN ? AND ?
+WHERE o.date >= ? AND o.date < DATE_ADD(?, INTERVAL 1 DAY)
   AND o.companyId = ?
   AND o.branchId = ?
   AND COALESCE(sh.shift_type, 'full_day') IN (?)
@@ -34,24 +60,12 @@ WHERE DATE(o.date) BETWEEN ? AND ?
     ORDER BY MIN(o.date) DESC, MIN(o.id) DESC`,
   getUserById: "SELECT * FROM hairdresser WHERE id = ?",
   login: "SELECT * FROM user WHERE email = ? OR phone = ?",
-  loginHairDresser: "SELECT * FROM hairdresser WHERE name = ? OR email = ? OR phone = ?",
   insertLoginHistory: "INSERT INTO login_history (user_id, user_name, user_type, login_time, ip_address, user_agent, status, sms_sent, sms_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
   register_user:
     "INSERT INTO user (fullname, phone, email, branch, role, password, companyId) VALUES (?, ?, ?, ?, ?, ?, ?)",
   check_user_existence:
     "SELECT * FROM user WHERE fullname = ? OR phone = ? OR email = ? LIMIT 1",
-  check_user_existence_by_id: "SELECT * FROM user WHERE id = ? LIMIT 1",
-  getAllCategories: "SELECT * FROM categories",
-  getContentsById: "SELECT * FROM content WHERE category_id = ?",
-  getContentById: "SELECT * FROM videos WHERE content_id = ?",
-  getContentsDetailsById: "SELECT * FROM content WHERE id = ?",
-  getPayment: "SELECT * FROM payment",
-  getPaymentById: "SELECT * FROM payment WHERE user_id = ?",
-  check_payment:
-    "SELECT * FROM payment WHERE content_id = ? OR user_id = ? LIMIT 1",
   getPermissions: "SELECT * FROM permission WHERE roleId = ?",
-  getSubmenu: "SELECT * FROM submenu WHERE menuId = ?",
-  getRoles: "SELECT * FROM roles WHERE companyId = ?",
   getRolesById: "SELECT * FROM roles WHERE id = ?",
   getBranch: "SELECT * FROM branch WHERE companyId = ? AND is_active = TRUE",
   check_role_existence:
@@ -76,7 +90,6 @@ WHERE DATE(o.date) BETWEEN ? AND ?
     "INSERT INTO permission (name, roleId, menuId) VALUES (?, ?, ?)",
   edit_user:
     "UPDATE user SET fullname = ?, phone = ?, email = ?, branch = ?, role = ?, password = ? WHERE id = ?",
-  edit_user_password: "UPDATE user SET password = ? WHERE id = ?",
   check_supplier_existence:
     "SELECT * FROM supplier WHERE name = ? AND companyId = ? LIMIT 1",
   register_supplier:
@@ -93,53 +106,23 @@ WHERE DATE(o.date) BETWEEN ? AND ?
     "SELECT * FROM inventory WHERE id = ? LIMIT 1",
   register_product:
     "INSERT INTO inventory (name, description, quantity, buyingPrice, sellingPrice, branchId, companyId, userId) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-  get_products: "SELECT * FROM inventory WHERE companyId = ?",
-  getBranchById: "SELECT * FROM branch WHERE id = ?",
+  get_products: `SELECT i.*,COALESCE(b.name,'Tawi halikupatikana') AS branch FROM inventory i LEFT JOIN branch b ON b.id=i.branchId AND b.companyId=i.companyId WHERE i.companyId=?`,
   getTax: "SELECT * FROM tax",
   deleteProduct: "DELETE FROM inventory WHERE id = ?",
-  check_product_existence:
-    "SELECT * FROM purchase WHERE inventoryId = ? LIMIT 1",
   get_order:
     "SELECT * FROM purchase WHERE companyId = ? AND supplierId = ? AND status = ?",
   get_branch: "SELECT * FROM branch WHERE companyId = ? AND id = ?",
   get_inventory: "SELECT * FROM inventory WHERE id = ?",
-  getHairDresser:
-    "SELECT * FROM hairdresser WHERE companyId = ? AND branchId = ?",
-  getHairDresserById: `SELECT assignment.*, assignment.hairdresserId AS hairdresserId, w.name AS hairDresserName
-    FROM hairDressing assignment JOIN hairdresser w ON w.id = assignment.hairdresserId
-    JOIN hairStyle s ON s.id = assignment.hairStyleId AND s.branchId = w.branchId AND s.companyId = w.companyId
-    WHERE assignment.hairStyleId = ? AND assignment.status = 1 AND w.companyId = ? AND w.branchId = ?`,
-
-  check_hairdresser_existence:
-    "SELECT * FROM hairdresser WHERE name = ? AND branchId = ? AND companyId = ? LIMIT 1",
-  check_edit_hairdresser_existence:
-    "SELECT * FROM hairdresser WHERE id = ? LIMIT 1",
+  getHairDresserById: `SELECT w.id AS hairdresserId, w.name AS hairDresserName, w.worker_role
+    FROM hairStyle s JOIN hairdresser w ON w.branchId=s.branchId AND w.companyId=s.companyId
+    WHERE s.id=? AND w.companyId=? AND w.branchId=? AND w.worker_role = ${workerRoleSql()} ORDER BY w.name, w.id`,
   check_delete_hairdresser_existence:
     "SELECT * FROM hairdresser WHERE id = ? LIMIT 1",
-  update_hairdressing: "UPDATE hairDressing SET status = ? WHERE id = ?",
-  check_hairdressing_existence:
-    "SELECT * FROM hairDressing WHERE id = ? LIMIT 1",
-  disable_Hairdressing: "UPDATE hairDressing SET status = ? WHERE id = ?",
-  delete_hairdresser_hairstyling_Hairdressing:
-    "DELETE FROM hairDressing WHERE id = ?",
   delete_Hairdresser: "DELETE FROM hairdresser WHERE id = ?",
   delete_hairdressing: "DELETE FROM hairDressing WHERE hairdresserId = ?",
-  edit_hairdresser: "UPDATE hairdresser SET name = ? WHERE id = ?",
-  register_hairdresser:
-    "INSERT INTO hairdresser (name, branchId, companyId) VALUES (?, ?, ?)",
-  get_all_hairstyle_ids: "SELECT id FROM hairStyle WHERE branchId = ?",
-  bulk_register_hairdressing:
-    "INSERT INTO hairDressing (hairStyleId, hairdresserId) VALUES ?",
-  check_hairStyle_existence:
-    "SELECT * FROM hairStyle WHERE name = ? AND branchId = ? AND companyId = ? LIMIT 1",
-  register_hairStyle:
-    "INSERT INTO hairStyle (name, amount, description, officeAmount, hairDresserAmount, costOfHair, vishanga, remainderAmount, branchId, companyId) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   check_hairStyle_existence_byId:
     "SELECT * FROM hairDressing WHERE hairStyleId = ? LIMIT 1",
   deleteMsuko: "DELETE FROM hairStyle WHERE id = ?",
-  checkForHairStyle:
-    "SELECT * FROM hairStyle WHERE name = ? AND id = ? LIMIT 1",
-  edit_Hairstyle: `UPDATE hairStyle SET name = ?, amount = ?, description = ?, officeAmount = ?, hairDresserAmount = ?, costOfHair = ?, vishanga = ?, remainderAmount = ?, branchId = ? WHERE id = ?`,
   getHairStyles: "SELECT * FROM hairStyle WHERE companyId = ? AND branchId = ?",
   getPayroll: `SELECT o.hairDresserId, o.hairDresserId AS workerId, DATE_FORMAT(o.date, '%Y-%m-%d') AS date,
     h.name AS hairDresserName, h.name AS workerName, hs.service_type AS serviceType,
@@ -150,233 +133,8 @@ WHERE DATE(o.date) BETWEEN ? AND ?
     WHERE o.companyId = ? AND o.branchId = ? AND o.date = ? AND hs.service_type = ?
     GROUP BY o.hairDresserId, h.name, o.date, hs.service_type ORDER BY h.name ASC`,
 
-  //     performReconciliation: `DELETE FROM orders
-  // WHERE id NOT IN (
-  //     SELECT id FROM (
-  //         SELECT MIN(id) AS id
-  //         FROM orders
-  //         WHERE date = CURDATE()
-  //           AND branchId = ?
-  //           AND companyId = ?
-  //         GROUP BY hairStyleId, hairDresserId, name, phone, date, branchId, companyId
-  //     ) AS Temp
-  // );
-  // `,
-  performReconciliation: `SELECT * FROM orders`,
-
-  getOrders: `WITH OrderDetails AS (
-    SELECT
-        o.id AS orderLineId, hs.service_type AS serviceType, hs.name AS serviceName,
-        o.hairDresserId,
-        o.name AS orderName,
-        o.date AS orderDate,
-        o.receiptNumber AS receiptNumber,
-        hs.HairDresserAmount,
-        hs.officeAmount,
-        hs.description,
-        hs.costOfHair,
-        hs.vishanga,
-        hs.name AS hairstyleName
-    FROM
-        orders o
-    JOIN order_service_prices hs ON o.id = hs.order_line_id
-    LEFT JOIN
-        shifts sh ON o.shift_id = sh.id
-    WHERE
-        o.companyId = ?
-        AND o.branchId = ?
-        AND COALESCE(sh.shift_type, 'full_day') IN (?)  -- Condition for orderStatus
-        AND DATE(o.date) BETWEEN ? AND ?  -- Use startDate and endDate
-    GROUP BY
-        o.id, hs.service_type, hs.name, o.receiptNumber, o.hairDresserId, o.name, o.date, hs.HairDresserAmount,
-        hs.officeAmount, hs.description, hs.costOfHair, hs.vishanga, hs.name
-),
-HairDresserAggregates AS (
-    SELECT
-        hd.id AS hairDresserId,
-        hd.name AS hairDresserName,
-        SUM(hs.HairDresserAmount) AS totalHairDresserAmount,
-        SUM(hs.officeAmount) AS totalOfficeAmount
-    FROM
-        orders o
-    JOIN order_service_prices hs ON o.id = hs.order_line_id
-    JOIN
-        hairdresser hd ON o.hairDresserId = hd.id
-    LEFT JOIN
-        shifts sh ON o.shift_id = sh.id
-    WHERE
-        o.companyId = ?
-        AND o.branchId = ?
-        AND COALESCE(sh.shift_type, 'full_day') IN (?)  -- Condition for orderStatus
-        AND DATE(o.date) BETWEEN ? AND ?  -- Use startDate and endDate
-    GROUP BY
-        hd.id, hd.name
-),
-TotalOfficeAmount AS (
-    SELECT
-        SUM(hs.officeAmount) AS overallTotalOfficeAmount,
-        SUM(hs.hairDresserAmount) AS overallTotalHairDresserAmount,
-        SUM(hs.costOfHair) AS overallTotalCostOfHair,
-        SUM(hs.vishanga) AS overallTotalVishanga,
-        SUM(hs.amount) AS overallTotalAmountPaid
-    FROM
-        orders o
-    JOIN order_service_prices hs ON o.id = hs.order_line_id
-    LEFT JOIN
-        shifts sh ON o.shift_id = sh.id
-    WHERE
-        o.companyId = ?
-        AND o.branchId = ?
-        AND COALESCE(sh.shift_type, 'full_day') IN (?)  -- Condition for orderStatus
-        AND DATE(o.date) BETWEEN ? AND ?  -- Use startDate and endDate
-),
-TotalExpenses AS (
-    SELECT
-        SUM(e.amount) AS overallTotalExpenses
-    FROM
-        expenses e
-    WHERE
-        e.companyId = ?
-        AND e.branchId = ?
-        AND DATE(e.date) BETWEEN ? AND ?  -- Use startDate and endDate
-)
-SELECT DISTINCT
-    od.orderLineId, od.serviceType, od.serviceName, ha.hairDresserId,
-    ha.hairDresserName,
-    ha.totalHairDresserAmount,
-    ha.totalOfficeAmount,
-    toa.overallTotalOfficeAmount,
-    toa.overallTotalHairDresserAmount,
-    toa.overallTotalCostOfHair,
-    toa.overallTotalVishanga,
-    toa.overallTotalAmountPaid,
-    te.overallTotalExpenses,
-    (toa.overallTotalOfficeAmount - te.overallTotalExpenses) AS actualTotalProfit,
-    od.orderName,
-    od.orderDate,
-    od.hairstyleName,
-    od.description,
-    od.costOfHair,
-    od.vishanga,
-    od.HairDresserAmount,
-    od.officeAmount,
-    od.receiptNumber
-FROM
-    HairDresserAggregates ha
-JOIN
-    OrderDetails od ON ha.hairDresserId = od.hairDresserId
-JOIN
-    TotalOfficeAmount toa
-JOIN
-    TotalExpenses te
-ORDER BY
-    ha.hairDresserName, od.orderDate;
-`,
-  getOrdersByRange: `WITH OrderDetails AS (
-    SELECT
-        o.id AS orderLineId, hs.service_type AS serviceType, hs.name AS serviceName,
-        o.hairDresserId,
-        o.name AS orderName,
-        o.date AS orderDate,
-        o.receiptNumber AS receiptNumber,
-        hs.hairDresserAmount,
-        hs.officeAmount,
-        hs.description,
-        hs.costOfHair,
-        hs.vishanga
-    FROM
-        orders o
-    JOIN order_service_prices hs ON o.id = hs.order_line_id
-    LEFT JOIN
-        shifts sh ON o.shift_id = sh.id
-    WHERE
-        o.companyId = ?
-        AND o.branchId = ?
-        AND COALESCE(sh.shift_type, 'full_day') IN (?)
-        AND o.date BETWEEN ? AND ?
-    GROUP BY
-        o.id, hs.service_type, hs.name, o.receiptNumber, o.hairDresserId, o.name, o.date, hs.hairDresserAmount,
-        hs.officeAmount, hs.description, hs.costOfHair, hs.vishanga
-),
-HairDresserAggregates AS (
-    SELECT
-        hd.id AS hairDresserId,
-        hd.name AS hairDresserName,
-        SUM(hs.hairDresserAmount) AS totalHairDresserAmount,
-        SUM(hs.officeAmount) AS totalOfficeAmount
-    FROM
-        orders o
-    JOIN order_service_prices hs ON o.id = hs.order_line_id
-    JOIN
-        hairdresser hd ON o.hairDresserId = hd.id
-    LEFT JOIN
-        shifts sh ON o.shift_id = sh.id
-    WHERE
-        o.companyId = ?
-        AND o.branchId = ?
-        AND COALESCE(sh.shift_type, 'full_day') IN (?)
-        AND o.date BETWEEN ? AND ?
-    GROUP BY
-        hd.id, hd.name
-),
-TotalOfficeAmount AS (
-    SELECT
-        SUM(hs.officeAmount) AS overallTotalOfficeAmount,
-        SUM(hs.hairDresserAmount) AS overallTotalHairDresserAmount,
-        SUM(hs.costOfHair) AS overallTotalCostOfHair,
-        SUM(hs.vishanga) AS overallTotalVishanga,
-        SUM(hs.amount) AS overallTotalAmountPaid
-    FROM
-        orders o
-    JOIN order_service_prices hs ON o.id = hs.order_line_id
-    LEFT JOIN
-        shifts sh ON o.shift_id = sh.id
-    WHERE
-        o.companyId = ?
-        AND o.branchId = ?
-        AND COALESCE(sh.shift_type, 'full_day') IN (?)
-        AND o.date BETWEEN ? AND ?
-),
-ExpensesTotal AS (
-    SELECT 
-        SUM(e.amount) AS actualExpenses
-    FROM 
-        expenses e
-    WHERE 
-        e.companyId = ? 
-        AND e.branchId = ? 
-        AND e.date BETWEEN ? AND ?
-)
-SELECT DISTINCT
-    od.orderLineId, od.serviceType, od.serviceName, ha.hairDresserId,
-    ha.hairDresserName,
-    ha.totalHairDresserAmount,
-    ha.totalOfficeAmount,
-    toa.overallTotalOfficeAmount,
-    toa.overallTotalHairDresserAmount,
-    toa.overallTotalCostOfHair,
-    toa.overallTotalVishanga,
-    toa.overallTotalAmountPaid,
-    od.orderName,
-    od.orderDate,
-    od.description,
-    od.costOfHair,
-    od.vishanga,
-    od.hairDresserAmount,
-    od.officeAmount,
-    od.receiptNumber,
-    et.actualExpenses
-FROM 
-    HairDresserAggregates ha
-JOIN 
-    OrderDetails od ON ha.hairDresserId = od.hairDresserId
-JOIN 
-    TotalOfficeAmount toa
-CROSS JOIN
-    ExpensesTotal et
-ORDER BY 
-    ha.hairDresserName, od.orderDate;
-`,
+  getOrders: orderReportQuery,
+  getOrdersByRange: orderReportQuery,
 
   getExpensesByRange: `SELECT 
   e.*, 
@@ -391,45 +149,15 @@ JOIN
 WHERE 
   e.companyId = ? 
   AND e.branchId = ? 
-  AND e.date BETWEEN ? AND ?`,
+  AND e.date >= ? AND e.date < DATE_ADD(?, INTERVAL 1 DAY)`,
   getHairstyleById: "SELECT * FROM hairStyle WHERE id = ?",
-  check_for_hairdresser:
-    "SELECT * FROM hairDressing WHERE hairStyleId = ? AND hairdresserId = ?  LIMIT 1",
-  register_hairdressing:
-    "INSERT INTO hairDressing (hairStyleId, hairdresserId) VALUES (?, ?)",
-  get_hairdressing: `SELECT hairDressing.*, hairdresser.name AS hairDresserName
-  FROM hairDressing
-  JOIN hairdresser ON hairDressing.hairDresserId = hairdresser.id
-  WHERE hairDressing.hairStyleId = ?;
-  `,
-  get_hairdressing2: `SELECT 
-    hd.*,
-    hs.name AS hairStyleName
-FROM 
-    hairDressing hd
-JOIN 
-    hairStyle hs ON hd.hairStyleId = hs.id
-WHERE 
-    hd.hairdresserId = ?;
-`,
-  add_order:
-    "INSERT INTO orders (name, phone, hairStyleId, hairDresserId, receiptNumber, companyId, branchId) VALUES (?, ?, ?, ?, ?, ?, ?)",
-  add_order_with_date: `INSERT INTO orders (name, phone, hairStyleId, hairDresserId, receiptNumber, companyId, branchId, date) 
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  add_order_with_shift: `INSERT INTO orders (name, phone, hairStyleId, hairDresserId, receiptNumber, companyId, branchId, date, shift_id) 
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-
-  getStatus: "SELECT status FROM hairdresser WHERE id = ?",
+  get_hairdressing: `SELECT w.id, w.id AS hairdresserId, w.name AS hairDresserName, 1 AS status
+    FROM hairStyle s JOIN hairdresser w ON w.branchId=s.branchId AND w.companyId=s.companyId
+    WHERE s.id=? AND w.worker_role = ${workerRoleSql()} ORDER BY w.name,w.id`,
+  get_hairdressing2: `SELECT s.id, s.id AS hairStyleId, s.name AS hairStyleName, 1 AS status
+    FROM hairdresser w JOIN hairStyle s ON s.companyId=w.companyId AND s.branchId=w.branchId
+    WHERE w.id=? AND w.worker_role = ${workerRoleSql()} ORDER BY s.name,s.id`,
   getExpenses: "SELECT * FROM expenses_type WHERE companyId = ?",
-  getAllExpenses: `SELECT expenses.*, expenses_type.name AS expense_type_name
-FROM expenses
-JOIN expenses_type ON expenses.expense_type_id = expenses_type.id
-WHERE companyId = ? 
-AND branchId = ?
-AND DATE(expenses.date) = CURDATE();
-`,
-  addExpenses:
-    "INSERT INTO expenses (expense_type_id, amount, description, companyId, branchId, date) VALUES (?, ?, ?, ?, ?, ?)",
   addExpensesWithShift:
     "INSERT INTO expenses (expense_type_id, amount, description, companyId, branchId, date, shift_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
 
@@ -441,8 +169,6 @@ AND DATE(expenses.date) = CURDATE();
     "SELECT name, sms_alert_interval_minutes, sms_alert_template, sms_alert_last_sent_at FROM branch WHERE id = ?",
   updateBranchSmsAlertSettings:
     "UPDATE branch SET sms_alert_interval_minutes = ?, sms_alert_template = ? WHERE id = ?",
-  updateBranchSmsAlertLastSent:
-    "UPDATE branch SET sms_alert_last_sent_at = ? WHERE id = ?",
 
   // Admin Settings Queries
   getAdminSettings: "SELECT admin_phone FROM company_settings WHERE id = 1",

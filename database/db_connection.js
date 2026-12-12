@@ -1,5 +1,6 @@
 const mysql = require('mysql2');
 const dotenv = require('dotenv');
+const { poolConfig } = require('./pool_config');
 const retry = require('retry');
 // const fs = require('fs');
 
@@ -15,22 +16,7 @@ let initializationPromise = null;
  * @returns {Object} MySQL pool
  */
 const createConnectionPool = () => {
-  return mysql.createPool({
-    host: process.env.DB_HOST,
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME,
-    waitForConnections: true,
-    connectionLimit: parseInt(process.env.DB_CONNECTION_TIMEOUT) || 10,
-    queueLimit: 0,
-    enableKeepAlive: true,
-    keepAliveInitialDelay: 0,
-    // ssl: process.env.DB_SSL === 'true' ? {
-    //   ca: fs.readFileSync('path/to/ca-cert.pem'),
-    //   key: fs.readFileSync('path/to/client-key.pem'),
-    //   cert: fs.readFileSync('path/to/client-cert.pem'),
-    // } : undefined,
-  });
+  return mysql.createPool(poolConfig());
 };
 
 /**
@@ -39,7 +25,7 @@ const createConnectionPool = () => {
  */
 const connectionPoolWithRetry = () => {
   // Return existing pool if already initialized
-  if (pool) {
+  if (pool && !isInitializing) {
     return Promise.resolve(pool);
   }
 
@@ -76,6 +62,7 @@ const connectionPoolWithRetry = () => {
         } else {
           if (err) {
             console.error('Maximum retry attempts reached. Could not connect to MySQL database:', err);
+            pool.end();
             pool = null; // Reset pool on failure
             isInitializing = false;
             initializationPromise = null;
