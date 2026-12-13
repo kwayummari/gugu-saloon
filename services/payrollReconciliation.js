@@ -20,7 +20,8 @@ function source(filters) {
   if (shift) { where += " AND COALESCE(sh.shift_type,'full_day')=?"; params.push(shift); }
   if (workerId) { where += ' AND o.hairDresserId=?'; params.push(workerId); }
   return { params, sql: `WITH service_lines AS (
-    SELECT o.id AS serviceLineId, o.order_id AS transactionId, o.receiptNumber, NULLIF(TRIM(o.phone),'') AS customerPhone,
+    SELECT o.id AS serviceLineId, o.order_id AS transactionId, o.receiptNumber, o.name AS customerName,
+      p.name AS serviceName, NULLIF(TRIM(o.phone),'') AS customerPhone,
       DATE_FORMAT(o.date,'%Y-%m-%d') AS date, o.hairDresserId AS workerId,
       COALESCE(o.worker_name,w.name) AS workerName, p.service_type AS serviceType,
       o.service_status AS serviceStatus, COALESCE(sh.shift_type,'full_day') AS shift,
@@ -68,4 +69,12 @@ async function reconcile(db, filters, { includeDetails = true } = {}) {
   return { metrics, status, payroll, issues };
 }
 
-module.exports = { lockPayrollDay, requireOpen, reconcile };
+async function workerServices(db, filters) {
+  const { sql, params } = source(filters);
+  const [rows] = await db.query(sql + ` SELECT serviceLineId, receiptNumber, customerName,
+    serviceName, date, shift, payable FROM classified WHERE reason='matched'
+    ORDER BY date DESC, serviceLineId DESC LIMIT 51 OFFSET ?`, [...params, filters.offset]);
+  return { services: rows.slice(0, 50), hasMore: rows.length > 50 };
+}
+
+module.exports = { lockPayrollDay, requireOpen, reconcile, workerServices };

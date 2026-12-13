@@ -234,6 +234,16 @@ test('authenticated admin and mobile HTTP contracts work together on the optimiz
     const replay=await post('addOrder',orderBody,true);
     assert.equal(replay.body.order.id,created.body.order.id);assert.equal(replay.body.order.replayed,true);
     const payroll=await post('getPayroll',{companyId:'1',branchId:'1',date:businessDate(),serviceType:'washing'},true);
+    const detailFilters={companyId:1,branchId:1,date:businessDate(),serviceType:'washing',workerId:2};
+    const details=await post('getPayrollWorkerServices',detailFilters);
+    assert.equal(details.status,200);
+    const washer=payroll.body.payroll.find(row=>row.workerId===2);
+    assert.equal(details.body.services.length,washer.serviceCount);
+    assert.equal(details.body.services.reduce((sum,row)=>sum+Number(row.payable),0),Number(washer.totalPay));
+    assert.ok(details.body.services.some(row=>row.customerName==='Test Customer' && row.receiptNumber==='919191'));
+    assert.ok(details.body.services.every(row=>row.serviceName==='Washing'&&!Object.hasOwn(row,'customerPhone')));
+    assert.deepEqual((await post('getPayrollWorkerServices',{...detailFilters,shift:'night'})).body.services,[]);
+    assert.equal((await post('getPayrollWorkerServices',{...detailFilters,companyId:99})).status,403);
     assert.equal(payroll.status,200);assert.ok(payroll.body.payroll.every(row=>row.serviceType==='washing'));
     const summary=await post('getDashboardSummary',filters);
     const report=await post('getOrdersByRange',filters);

@@ -2,7 +2,7 @@ const connect = require('../../database/db_connection');
 const { branchScope, badRequest } = require('../../services/requestFilters');
 const { businessDate, cents, SERVICE_TYPES } = require('../../services/orderService');
 const { ROLE_SERVICE_TYPES } = require('../../services/workerRoles');
-const { reconcile, lockPayrollDay, requireOpen } = require('../../services/payrollReconciliation');
+const { reconcile, lockPayrollDay, requireOpen, workerServices } = require('../../services/payrollReconciliation');
 
 function dateValue(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
@@ -48,6 +48,10 @@ const payroll = endpoint(async (db,scope,req) => {
     WHERE company_id=? AND branch_id=? AND business_date BETWEEN ? AND ? ORDER BY business_date`,
   [scope.companyId,scope.branchId,scope.startDate,scope.endDate]);
   return {message:'Payroll fetched successfully',serviceType,payroll,reconciliation,days};
+});
+const details = endpoint(async (db, scope) => {
+  if (!scope.workerId || !scope.serviceType) badRequest('Choose a worker and service category.');
+  return workerServices(db, scope);
 });
 function adminDay(scope,req) {
   if (Number(req.user.role)!==1 || !Number.isSafeInteger(Number(req.user.id))) badRequest('Payroll administration is restricted.',403);
@@ -110,4 +114,4 @@ const correctService = endpoint(async (db,scope,req) => {
   await audit(db,scope,req,'correct_service',line.id,reason,line,next);
   return {serviceLineId:line.id,status:next.service_status};
 });
-module.exports = { payroll, transition, correctService };
+module.exports = { payroll, transition, correctService, details };
