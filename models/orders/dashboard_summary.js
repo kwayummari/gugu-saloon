@@ -7,6 +7,9 @@ const summaryQuery = `SELECT sales.*, costs.expenses, staff.staff FROM
     COUNT(DISTINCT CASE WHEN p.service_type='hairdressing' THEN COALESCE(o.order_id, -o.id) END) AS hairdressingCustomers,
     COUNT(DISTINCT CASE WHEN p.service_type='washing' THEN COALESCE(o.order_id, -o.id) END) AS washingCustomers,
     COUNT(DISTINCT CASE WHEN p.service_type='kuchambua' THEN COALESCE(o.order_id, -o.id) END) AS kuchambuaCustomers,
+    COALESCE(SUM(CASE WHEN p.service_type='hairdressing' THEN p.amount END),0) AS hairdressingRevenue,
+    COALESCE(SUM(CASE WHEN p.service_type='washing' THEN p.amount END),0) AS washingRevenue,
+    COALESCE(SUM(CASE WHEN p.service_type='kuchambua' THEN p.amount END),0) AS kuchambuaRevenue,
     COALESCE(SUM(p.amount),0) AS revenue, COALESCE(SUM(p.hairDresserAmount),0) AS pay,
     COALESCE(SUM(p.officeAmount),0) AS office
     FROM orders o JOIN order_service_prices p ON p.order_line_id=o.id

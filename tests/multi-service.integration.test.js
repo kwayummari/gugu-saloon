@@ -284,6 +284,10 @@ test('authenticated admin and mobile HTTP contracts work together on the optimiz
     assert.deepEqual(serviceCounts(emptySummary.body.summary),[0,0,0]);
     const legacySummary = await post('getDashboardSummary',{...filters,startDate:'2000-01-02',endDate:'2000-01-02'});
     assert.deepEqual(serviceCounts(legacySummary.body.summary),[1,0,0]);
+    const serviceRevenue = (row) => [row.hairdressingRevenue, row.washingRevenue, row.kuchambuaRevenue].map(Number);
+    assert.deepEqual(serviceRevenue(emptySummary.body.summary),[0,0,0]);
+    assert.deepEqual(serviceRevenue(legacySummary.body.summary),[30000,0,0]);
+    assert.equal(serviceRevenue(summary.body.summary).reduce((sum, amount) => sum + amount, 0),Number(summary.body.summary.revenue));
     assert.ok(serviceCounts(summary.body.summary).every(count => count > 0 && count <= Number(summary.body.summary.customers)));
 
     const historical = {companyId:1,branchId:1,date:'2000-01-02'};
