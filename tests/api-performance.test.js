@@ -99,6 +99,9 @@ test('dashboard returns one aggregate row through one scoped query and propagate
   const summary = { customers: 2, revenue: '40000', pay: '15000', office: '25000', expenses: '3000', staff: 4 };
   const result = await invoke('models/orders/dashboard_summary', 'dashboardSummary', filters, async (sql, params) => {
     count++; assert.equal(params.length, 12); assert.deepEqual(params[9], params[4]);
+    assert.doesNotMatch(sql, /order_service_prices/);
+    assert.match(sql, /LEFT JOIN hairStyle hs ON hs\.id=o\.hairStyleId/);
+    assert.match(sql, /COALESCE\(o\.service_amount,hs\.amount\)/);
     assert.match(sql, /expense_shift\.shift_type IN \(\?\)/);
     assert.equal(mysql.format(sql, params).includes('?'), false); return [[summary]];
   });

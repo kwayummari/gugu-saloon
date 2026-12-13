@@ -4,15 +4,16 @@ const { reportFilters } = require('../../services/requestFilters');
 // Aggregate in the database; never send receipt lines or worker-service lists for dashboard counts.
 const summaryQuery = `SELECT sales.*, costs.expenses, staff.staff FROM
   (SELECT COUNT(DISTINCT COALESCE(o.order_id, -o.id)) AS customers,
-    COUNT(DISTINCT CASE WHEN p.service_type='hairdressing' THEN COALESCE(o.order_id, -o.id) END) AS hairdressingCustomers,
-    COUNT(DISTINCT CASE WHEN p.service_type='washing' THEN COALESCE(o.order_id, -o.id) END) AS washingCustomers,
-    COUNT(DISTINCT CASE WHEN p.service_type='kuchambua' THEN COALESCE(o.order_id, -o.id) END) AS kuchambuaCustomers,
-    COALESCE(SUM(CASE WHEN p.service_type='hairdressing' THEN p.amount END),0) AS hairdressingRevenue,
-    COALESCE(SUM(CASE WHEN p.service_type='washing' THEN p.amount END),0) AS washingRevenue,
-    COALESCE(SUM(CASE WHEN p.service_type='kuchambua' THEN p.amount END),0) AS kuchambuaRevenue,
-    COALESCE(SUM(p.amount),0) AS revenue, COALESCE(SUM(p.hairDresserAmount),0) AS pay,
-    COALESCE(SUM(p.officeAmount),0) AS office
-    FROM orders o JOIN order_service_prices p ON p.order_line_id=o.id
+    COUNT(DISTINCT CASE WHEN COALESCE(o.service_type,'hairdressing')='hairdressing' THEN COALESCE(o.order_id, -o.id) END) AS hairdressingCustomers,
+    COUNT(DISTINCT CASE WHEN o.service_type='washing' THEN COALESCE(o.order_id, -o.id) END) AS washingCustomers,
+    COUNT(DISTINCT CASE WHEN o.service_type='kuchambua' THEN COALESCE(o.order_id, -o.id) END) AS kuchambuaCustomers,
+    COALESCE(SUM(CASE WHEN COALESCE(o.service_type,'hairdressing')='hairdressing' THEN COALESCE(o.service_amount,hs.amount) END),0) AS hairdressingRevenue,
+    COALESCE(SUM(CASE WHEN o.service_type='washing' THEN COALESCE(o.service_amount,hs.amount) END),0) AS washingRevenue,
+    COALESCE(SUM(CASE WHEN o.service_type='kuchambua' THEN COALESCE(o.service_amount,hs.amount) END),0) AS kuchambuaRevenue,
+    COALESCE(SUM(COALESCE(o.service_amount,hs.amount)),0) AS revenue,
+    COALESCE(SUM(COALESCE(o.worker_amount,hs.hairDresserAmount)),0) AS pay,
+    COALESCE(SUM(COALESCE(o.office_amount,hs.officeAmount)),0) AS office
+    FROM orders o LEFT JOIN hairStyle hs ON hs.id=o.hairStyleId
     LEFT JOIN shifts sh ON sh.id=o.shift_id
     WHERE o.service_status='completed' AND o.companyId=? AND o.branchId=? AND o.date >= ? AND o.date < DATE_ADD(?, INTERVAL 1 DAY)
     AND COALESCE(sh.shift_type,'full_day') IN (?)) sales
