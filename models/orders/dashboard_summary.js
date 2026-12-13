@@ -16,15 +16,17 @@ const summaryQuery = `SELECT sales.*, costs.expenses, staff.staff FROM
     LEFT JOIN shifts sh ON sh.id=o.shift_id
     WHERE o.service_status='completed' AND o.companyId=? AND o.branchId=? AND o.date >= ? AND o.date < DATE_ADD(?, INTERVAL 1 DAY)
     AND COALESCE(sh.shift_type,'full_day') IN (?)) sales
-  CROSS JOIN (SELECT COALESCE(SUM(amount),0) AS expenses FROM expenses
-    WHERE companyId=? AND branchId=? AND date >= ? AND date < DATE_ADD(?, INTERVAL 1 DAY)) costs
+  CROSS JOIN (SELECT COALESCE(SUM(ex.amount),0) AS expenses FROM expenses ex
+    JOIN shifts expense_shift ON expense_shift.id=ex.shift_id
+    WHERE ex.companyId=? AND ex.branchId=? AND ex.date >= ? AND ex.date < DATE_ADD(?, INTERVAL 1 DAY)
+    AND expense_shift.shift_type IN (?)) costs
   CROSS JOIN (SELECT COUNT(*) AS staff FROM hairdresser WHERE companyId=? AND branchId=?) staff`;
 async function dashboardSummary(req, res) {
   try {
     const { companyId:c, branchId:b, startDate:s, endDate:e, shiftTypes:t } = reportFilters(req);
     const rawPool = (await connectionPoolWithRetry()).promise();
     const pool = { query: (sql, params) => timedQuery(rawPool, sql, params, 'dashboard_summary') };
-    const [[summary]] = await pool.query(summaryQuery, [c,b,s,e,t,c,b,s,e,c,b]);
+    const [[summary]] = await pool.query(summaryQuery, [c,b,s,e,t,c,b,s,e,t,c,b]);
     res.status(200).json({ message: 'Dashboard summary fetched successfully', summary });
   } catch (error) {
     if (!error.status) console.error('Dashboard summary failed:', error.message);

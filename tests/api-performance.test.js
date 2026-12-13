@@ -98,7 +98,9 @@ test('dashboard returns one aggregate row through one scoped query and propagate
   let count = 0;
   const summary = { customers: 2, revenue: '40000', pay: '15000', office: '25000', expenses: '3000', staff: 4 };
   const result = await invoke('models/orders/dashboard_summary', 'dashboardSummary', filters, async (sql, params) => {
-    count++; assert.equal(params.length, 11); assert.equal(mysql.format(sql, params).includes('?'), false); return [[summary]];
+    count++; assert.equal(params.length, 12); assert.deepEqual(params[9], params[4]);
+    assert.match(sql, /expense_shift\.shift_type IN \(\?\)/);
+    assert.equal(mysql.format(sql, params).includes('?'), false); return [[summary]];
   });
   assert.equal(count, 1); assert.equal(result.status, 200); assert.deepEqual(result.payload.summary, summary);
   const denied = await invoke('models/orders/dashboard_summary', 'dashboardSummary', { ...filters, companyId: 99 }, () => { throw Error('Must not query'); });

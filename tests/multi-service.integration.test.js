@@ -279,7 +279,12 @@ test('authenticated admin and mobile HTTP contracts work together on the optimiz
     const lateVisits=await post('getAllCustomers',{...filters,date:'2000-01-02',page:1,pageSize:10});
     assert.equal(lateVisits.status,200,JSON.stringify(lateVisits.body));assert.equal(lateVisits.body.pagination.total,1);
     const emptySummary=await post('getDashboardSummary',emptyFilters);
-    assert.equal(Number(emptySummary.body.summary.revenue),0);assert.equal(Number(emptySummary.body.summary.expenses),3000);
+    assert.equal(Number(emptySummary.body.summary.revenue),0);assert.equal(Number(emptySummary.body.summary.expenses),0);
+    await pool.query("INSERT INTO expenses (id,amount,companyId,branchId,date,shift_id) VALUES (2,1200,1,1,'2000-01-01',1),(3,2400,1,1,'2000-01-01',2)");
+    const dayExpenses = await post('getDashboardSummary',emptyFilters);
+    const nightExpenses = await post('getDashboardSummary',{...emptyFilters,orderStatus:0});
+    assert.equal(Number(dayExpenses.body.summary.expenses),1200);
+    assert.equal(Number(nightExpenses.body.summary.expenses),2400);
     const serviceCounts = (summary) => [summary.hairdressingCustomers, summary.washingCustomers, summary.kuchambuaCustomers].map(Number);
     assert.deepEqual(serviceCounts(emptySummary.body.summary),[0,0,0]);
     const legacySummary = await post('getDashboardSummary',{...filters,startDate:'2000-01-02',endDate:'2000-01-02'});
