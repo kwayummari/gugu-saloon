@@ -24,7 +24,7 @@ async function notifyOrder(pool, receipt, branchId, companyId) {
       COALESCE(SUM(p.amount),0) AS revenue, COALESCE(SUM(p.officeAmount),0) AS office,
       COALESCE(SUM(p.hairDresserAmount),0) AS workerAmount
       FROM orders o JOIN order_service_prices p ON p.order_line_id = o.id
-      WHERE o.companyId = ? AND o.branchId = ? AND o.date = ?`, [companyId, branchId, receipt.date]);
+      WHERE o.service_status='completed' AND o.companyId = ? AND o.branchId = ? AND o.date = ?`, [companyId, branchId, receipt.date]);
     const [[expenses]] = await pool.query('SELECT COALESCE(SUM(amount),0) AS total FROM expenses WHERE companyId = ? AND branchId = ? AND date = ?', [companyId, branchId, receipt.date]);
     const values = { receipt: receipt.receiptNumber, customer: receipt.name, phone: receipt.phone, service: serviceNames,
       hairdresser: workerNames, amount: money(receipt.totalAmount), branchName: branch.name,

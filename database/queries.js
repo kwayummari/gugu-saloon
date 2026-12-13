@@ -1,13 +1,13 @@
 const { workerRoleSql } = require('../services/workerRoles');
 // Shared SQL keeps daily and date-range report calculations identical.
 const orderReportQuery = `WITH FilteredOrders AS (
- SELECT o.id AS orderLineId, o.hairDresserId, hd.name AS hairDresserName,
+ SELECT o.id AS orderLineId, o.hairDresserId, COALESCE(o.worker_name,hd.name) AS hairDresserName,
  o.name AS orderName, o.date AS orderDate, o.receiptNumber,
  p.service_type AS serviceType, p.name AS serviceName, p.name AS hairstyleName,
  p.hairDresserAmount, p.officeAmount, p.description, p.costOfHair, p.vishanga, p.amount
  FROM orders o JOIN order_service_prices p ON p.order_line_id=o.id
- JOIN hairdresser hd ON hd.id=o.hairDresserId LEFT JOIN shifts sh ON sh.id=o.shift_id
- WHERE o.companyId=? AND o.branchId=? AND COALESCE(sh.shift_type,'full_day') IN (?)
+ LEFT JOIN hairdresser hd ON hd.id=o.hairDresserId LEFT JOIN shifts sh ON sh.id=o.shift_id
+ WHERE o.service_status='completed' AND o.companyId=? AND o.branchId=? AND COALESCE(sh.shift_type,'full_day') IN (?)
  AND o.date >= ? AND o.date < DATE_ADD(?, INTERVAL 1 DAY)
 ), ExpensesTotal AS (
  SELECT COALESCE(SUM(amount),0) AS actualExpenses FROM expenses
@@ -45,7 +45,7 @@ WHERE user.role != 1 AND user.companyId = '1';
 SELECT COUNT(DISTINCT COALESCE(o.order_id, -o.id)) AS customerCount
 FROM orders o
 LEFT JOIN shifts sh ON o.shift_id = sh.id
-WHERE o.date >= ? AND o.date < DATE_ADD(?, INTERVAL 1 DAY)
+WHERE o.service_status='completed' AND o.date >= ? AND o.date < DATE_ADD(?, INTERVAL 1 DAY)
   AND o.companyId = ?
   AND o.branchId = ?
   AND COALESCE(sh.shift_type, 'full_day') IN (?)
@@ -55,7 +55,7 @@ WHERE o.date >= ? AND o.date < DATE_ADD(?, INTERVAL 1 DAY)
     GROUP_CONCAT(hs.name ORDER BY o.id SEPARATOR ', ') AS hairStyleName,
     SUM(hs.amount) AS hairStyleAmount, MIN(o.receiptNumber) AS receiptNumber
     FROM orders o JOIN order_service_prices hs ON hs.order_line_id = o.id
-    WHERE o.companyId = ? AND o.branchId = ?
+    WHERE o.service_status='completed' AND o.companyId = ? AND o.branchId = ?
     GROUP BY COALESCE(o.order_id, -o.id)
     ORDER BY MIN(o.date) DESC, MIN(o.id) DESC`,
   getUserById: "SELECT * FROM hairdresser WHERE id = ?",
@@ -124,14 +124,6 @@ WHERE o.date >= ? AND o.date < DATE_ADD(?, INTERVAL 1 DAY)
     "SELECT * FROM hairDressing WHERE hairStyleId = ? LIMIT 1",
   deleteMsuko: "DELETE FROM hairStyle WHERE id = ?",
   getHairStyles: "SELECT * FROM hairStyle WHERE companyId = ? AND branchId = ?",
-  getPayroll: `SELECT o.hairDresserId, o.hairDresserId AS workerId, DATE_FORMAT(o.date, '%Y-%m-%d') AS date,
-    h.name AS hairDresserName, h.name AS workerName, hs.service_type AS serviceType,
-    SUM(hs.hairDresserAmount) AS totalHairDresserAmount, SUM(hs.hairDresserAmount) AS totalPay,
-    COUNT(*) AS serviceCount
-    FROM orders o JOIN hairdresser h ON o.hairDresserId = h.id
-    JOIN order_service_prices hs ON hs.order_line_id = o.id
-    WHERE o.companyId = ? AND o.branchId = ? AND o.date = ? AND hs.service_type = ?
-    GROUP BY o.hairDresserId, h.name, o.date, hs.service_type ORDER BY h.name ASC`,
 
   getOrders: orderReportQuery,
   getOrdersByRange: orderReportQuery,
@@ -209,7 +201,7 @@ WHERE
     COALESCE(SUM(hs.vishanga), 0) as totalVishanga
     FROM orders o
     JOIN order_service_prices hs ON o.id = hs.order_line_id
-    WHERE o.shift_id = ?`,
+    WHERE o.service_status='completed' AND o.shift_id = ?`,
 
   getShiftExpenses: `SELECT COALESCE(SUM(amount), 0) as totalExpenses 
     FROM expenses 
@@ -217,11 +209,11 @@ WHERE
 
   getShiftById: "SELECT * FROM shifts WHERE id = ?",
 
-  getCurrentShiftOrders: `SELECT o.*, hs.name as hairStyleName, hs.amount, hd.name as hairDresserName
+  getCurrentShiftOrders: `SELECT o.*, hs.name as hairStyleName, hs.amount, COALESCE(o.worker_name,hd.name) as hairDresserName
     FROM orders o
     JOIN order_service_prices hs ON o.id = hs.order_line_id
-    JOIN hairdresser hd ON o.hairDresserId = hd.id
-    WHERE o.shift_id = ?
+    LEFT JOIN hairdresser hd ON o.hairDresserId = hd.id
+    WHERE o.service_status='completed' AND o.shift_id = ?
     ORDER BY o.created_at DESC`
 
 };

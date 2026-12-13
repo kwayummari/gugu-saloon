@@ -8,7 +8,7 @@ const summaryQuery = `SELECT sales.*, costs.expenses, staff.staff FROM
     COALESCE(SUM(p.officeAmount),0) AS office
     FROM orders o JOIN order_service_prices p ON p.order_line_id=o.id
     LEFT JOIN shifts sh ON sh.id=o.shift_id
-    WHERE o.companyId=? AND o.branchId=? AND o.date >= ? AND o.date < DATE_ADD(?, INTERVAL 1 DAY)
+    WHERE o.service_status='completed' AND o.companyId=? AND o.branchId=? AND o.date >= ? AND o.date < DATE_ADD(?, INTERVAL 1 DAY)
     AND COALESCE(sh.shift_type,'full_day') IN (?)) sales
   CROSS JOIN (SELECT COALESCE(SUM(amount),0) AS expenses FROM expenses
     WHERE companyId=? AND branchId=? AND date >= ? AND date < DATE_ADD(?, INTERVAL 1 DAY)) costs

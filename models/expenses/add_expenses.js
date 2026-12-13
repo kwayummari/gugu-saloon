@@ -81,13 +81,13 @@ const addExpenses = async (req, res) => {
         // Get today's orders (revenue and office amount)
         const todayOrdersQuery = `
             SELECT 
-                COUNT(*) as orderCount,
+                COUNT(DISTINCT COALESCE(o.order_id, -o.id)) as orderCount,
                 SUM(hs.amount) as totalRevenue,
                 SUM(hs.officeAmount) as totalOfficeAmount,
                 SUM(hs.hairDresserAmount) as totalHairdresserAmount
             FROM orders o
-            JOIN hairStyle hs ON o.hairStyleId = hs.id
-            WHERE o.date = ? AND o.companyId = ? AND o.branchId = ?
+            JOIN order_service_prices hs ON hs.order_line_id = o.id
+            WHERE o.service_status = 'completed' AND o.date = ? AND o.companyId = ? AND o.branchId = ?
         `;
         const ordersResult = await queryAsync(todayOrdersQuery, [expenseDate, companyId, branchId]);
         const todayOrderCount = ordersResult && ordersResult.length > 0 ? (ordersResult[0].orderCount || 0) : 0;

@@ -1,3 +1,4 @@
+const { lockPayrollDay, requireOpen } = require('./payrollReconciliation');
 const { workerRoleSql } = require('./workerRoles');
 const { createHash } = require('node:crypto');
 
@@ -81,6 +82,8 @@ async function createOrder(pool, input, actor) {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+    const date = businessDate();
+    const payrollStatus = await lockPayrollDay(connection, order.companyId, order.branchId, date);
     const findReceipt = async () => {
       const [rows] = await connection.query(`SELECT id, request_hash, receipt_number, customer_name, customer_phone, shift_id, total_amount,
         DATE_FORMAT(business_date, '%Y-%m-%d') AS business_date FROM order_receipts
@@ -95,6 +98,7 @@ async function createOrder(pool, input, actor) {
       await connection.commit();
       return receipt;
     }
+    requireOpen(payrollStatus);
     const [legacy] = await connection.query('SELECT id FROM orders WHERE companyId = ? AND branchId = ? AND receiptNumber = ? LIMIT 1',
       [order.companyId, order.branchId, order.receiptNumber]);
     if (legacy.length) throw new OrderError('Receipt number already exists. Start a new order to generate another number.', 409);
@@ -116,7 +120,6 @@ async function createOrder(pool, input, actor) {
         amount, workerAmount, officeAmount: cents(service.officeAmount), costOfHair: cents(service.costOfHair ?? 0), beadsAmount: cents(service.vishanga ?? 0) });
     }
     validateServiceCombination(lines);
-    const date = businessDate();
     const total = lines.reduce((sum, line) => sum + line.amount, 0);
     const [header] = await connection.query(`INSERT INTO order_receipts
       (company_id, branch_id, manager_id, shift_id, receipt_number, request_key, request_hash, customer_name, customer_phone, business_date, total_amount)

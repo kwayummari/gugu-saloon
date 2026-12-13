@@ -1,3 +1,4 @@
+const { reconcile } = require('../services/payrollReconciliation');
 const { before, after, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -51,6 +52,8 @@ before(async () => {
   await pool.query(fs.readFileSync('database/migrations/014_worker_roles.sql', 'utf8'));
   await pool.query(fs.readFileSync('database/migrations/015_api_performance_indexes.sql', 'utf8'));
   await pool.query(fs.readFileSync('database/migrations/015_api_performance_indexes.sql', 'utf8'));
+  await pool.query(fs.readFileSync('database/migrations/016_payroll_reconciliation.sql','utf8'));
+  await pool.query("UPDATE orders SET worker_name='Mary',worker_amount=12000,service_type='hairdressing' WHERE receiptNumber='111111'");
   await pool.query("UPDATE hairdresser SET worker_role=CASE id WHEN 2 THEN 'washer' WHEN 3 THEN 'mchambuzi' ELSE 'hairdresser' END");
   await pool.query("UPDATE hairStyle SET service_type = CASE id WHEN 2 THEN 'washing' WHEN 3 THEN 'kuchambua' ELSE 'hairdressing' END");
 });
@@ -85,7 +88,7 @@ test('failure during service inserts rolls back the header and all service lines
 });
 test('payroll separates all three service types and reports count the receipt once', { skip: !enabled }, async () => {
   for (const [type, worker, pay] of [['hairdressing',1,24000], ['washing',2,2000], ['kuchambua',3,4000]]) {
-    const [rows] = await pool.query(queries.getPayroll, [1,1,businessDate(),type]);
+    const { payroll: rows } = await reconcile(pool,{companyId:1,branchId:1,startDate:businessDate(),endDate:businessDate(),serviceType:type});
     assert.equal(rows.length, 1); assert.equal(rows[0].workerId, worker); assert.equal(Number(rows[0].totalPay), pay);
   }
   const [[customers]] = await pool.query(queries.getAllCustomersCount, [businessDate(),businessDate(),1,1,['day','full_day']]); assert.equal(customers.customerCount, 2);
@@ -107,13 +110,13 @@ test('new line prices and payroll categories do not change when catalog settings
 test('workers can work both shifts but cannot perform services outside their one role', { skip: !enabled }, async () => {
   await createOrder(pool,input('555555',[{serviceId:1,workerId:1},{serviceId:2,workerId:2}]),actor);
   await createOrder(pool,{...input('666666',[{serviceId:1,workerId:1}]),managerId:2},{...actor,id:2});
-  const [styling] = await pool.query(queries.getPayroll,[1,1,businessDate(),'hairdressing']); assert.equal(Number(styling[0].totalPay),48000);
+  const { payroll: styling } = await reconcile(pool,{companyId:1,branchId:1,startDate:businessDate(),endDate:businessDate(),serviceType:'hairdressing'}); assert.equal(Number(styling[0].totalPay),48000);
   await assert.rejects(createOrder(pool,input('777777',[{serviceId:2,workerId:1}]),actor), /unavailable/);
-  const [washing] = await pool.query(queries.getPayroll,[1,1,businessDate(),'washing']); assert.equal(Number(washing.find((row)=>row.workerId===2).totalPay),4000);
+  const { payroll: washing } = await reconcile(pool,{companyId:1,branchId:1,startDate:businessDate(),endDate:businessDate(),serviceType:'washing'}); assert.equal(Number(washing.find((row)=>row.workerId===2).totalPay),4000);
 });
 
 test('worker roles filter even enabled assignments and preserve historical payroll', { skip: !enabled }, async () => {
-  const [before] = await pool.query(queries.getPayroll,[1,1,businessDate(),'hairdressing']);
+  const { payroll: before } = await reconcile(pool,{companyId:1,branchId:1,startDate:businessDate(),endDate:businessDate(),serviceType:'hairdressing'});
   const [washing] = await pool.query(queries.getHairDresserById,[2,1,1]);
   assert.deepEqual(washing.map(row=>row.hairdresserId),[2]);
   await pool.query("UPDATE hairdresser SET worker_role='washer' WHERE id=1");
@@ -121,7 +124,7 @@ test('worker roles filter even enabled assignments and preserve historical payro
   assert.ok(eligible.some(row=>row.hairdresserId===1));
   const [stylists] = await pool.query(queries.getHairDresserById,[1,1,1]);
   assert.ok(!stylists.some(row=>row.hairdresserId===1));
-  const [after] = await pool.query(queries.getPayroll,[1,1,businessDate(),'hairdressing']);
+  const { payroll: after } = await reconcile(pool,{companyId:1,branchId:1,startDate:businessDate(),endDate:businessDate(),serviceType:'hairdressing'});
   assert.deepEqual(after,before);
   await pool.query("UPDATE hairdresser SET worker_role='hairdresser' WHERE id=1");
 });
@@ -267,6 +270,50 @@ test('authenticated admin and mobile HTTP contracts work together on the optimiz
     assert.equal(lateVisits.status,200,JSON.stringify(lateVisits.body));assert.equal(lateVisits.body.pagination.total,1);
     const emptySummary=await post('getDashboardSummary',emptyFilters);
     assert.equal(Number(emptySummary.body.summary.revenue),0);assert.equal(Number(emptySummary.body.summary.expenses),3000);
+
+    const historical = {companyId:1,branchId:1,date:'2000-01-02'};
+    const verified = { ...historical, reason:'Checked original receipt', workerId:1,workerAmount:'12000',serviceType:'hairdressing' };
+    const getHistorical = async () => (await post('getPayroll',historical)).body;
+    const beforeCorrection = await getHistorical();
+    assert.equal(beforeCorrection.reconciliation.status,'discrepancy');
+    assert.equal(beforeCorrection.reconciliation.metrics.payrollServiceCount,0);
+    const serviceLineId=beforeCorrection.reconciliation.issues[0].serviceLineId;
+    const decision = action => post('payrollTransition',{...historical,action,reason:'Verified payroll review'});
+    assert.equal((await decision('approve')).status,409);
+    assert.equal((await post('correctPayrollService',{...verified,serviceLineId})).status,200);
+    for(const state of ['cancelled','refunded','deleted','completed']){
+      assert.equal((await post('correctPayrollService',{...historical,serviceLineId,serviceStatus:state,reason:'Status verification'})).status,200);
+      assert.equal((await getHistorical()).reconciliation.metrics.payrollServiceCount,state==='completed'?1:0);
+    }
+    assert.equal((await decision('approve')).status,200);
+    assert.equal((await post('correctPayrollService',{...verified,serviceLineId,workerAmount:'999'})).status,409);
+    await assert.rejects(pool.query('UPDATE orders SET worker_amount=1 WHERE id=?',[serviceLineId]),/locked/);
+    assert.equal((await decision('reopen')).status,200);
+    assert.equal((await post('correctPayrollService',{...verified,serviceLineId,workerId:4,workerAmount:'11000'})).status,200);
+    assert.equal((await decision('approve')).status,200);
+    assert.equal((await decision('pay')).status,200);
+    assert.equal((await decision('reopen')).status,409);
+    assert.equal(Number((await getHistorical()).payroll[0].totalPay),11000);
+    const [[audit]]=await pool.query('SELECT COUNT(*) AS total FROM payroll_audit WHERE business_date=?',['2000-01-02']);
+    assert.equal(audit.total,10);
+    const allToday={companyId:1,branchId:1,startDate:businessDate(),endDate:businessDate()};
+    const orderDuringRead={...input('939393'),services:JSON.stringify(input('939393').services)};
+    const [createdDuringRead, reportDuringWrite] = await Promise.all([
+      post('addOrder',orderDuringRead,true), post('getPayroll',allToday),
+    ]);
+    assert.equal(createdDuringRead.status,200);
+    assert.equal(reportDuringWrite.body.reconciliation.status,'matched');
+    const latest=await post('getPayroll',allToday);
+    assert.ok([0,3].includes(latest.body.reconciliation.metrics.payrollServiceCount -
+      reportDuringWrite.body.reconciliation.metrics.payrollServiceCount));
+    const [[sourceLine]]=await pool.query("SELECT id FROM orders WHERE order_id=? AND service_type='washing'",[createdDuringRead.body.order.id]);
+    await pool.query(`INSERT INTO orders (name,phone,hairStyleId,hairDresserId,receiptNumber,companyId,branchId,date,shift_id,order_id,service_type,worker_name,worker_amount)
+      SELECT name,phone,hairStyleId,hairDresserId,receiptNumber,companyId,branchId,date,shift_id,order_id,service_type,worker_name,worker_amount FROM orders WHERE id=?`,[sourceLine.id]);
+    const duplicate=await post('getPayroll',allToday);
+    assert.equal(duplicate.body.reconciliation.status,'discrepancy');
+    assert.equal(duplicate.body.reconciliation.metrics.duplicateAllocations,2);
+    const duplicateLine=duplicate.body.reconciliation.issues.find(row=>row.reason==='duplicate_assignment'&&row.serviceLineId!==sourceLine.id);
+    assert.equal((await post('correctPayrollService',{...allToday,date:businessDate(),serviceLineId:duplicateLine.serviceLineId,serviceStatus:'deleted',reason:'Verified duplicate fixture'})).status,200);
     const night=await post('getDashboardSummary',{...filters,orderStatus:0});
     const nightReport=await post('getOrdersByRange',{...filters,orderStatus:0});
     assert.equal(Number(night.body.summary.revenue),Number(nightReport.body.overallTotalAmountPaid));

@@ -152,6 +152,8 @@ router.post('/deleteExpenses', authenticateToken, deleteExpenses.deleteExpenses)
 
 // Payroll & Reports
 router.post('/getPayroll', authenticateToken, getPayrolls.payroll);
+router.post('/payrollTransition', authenticateToken, getPayrolls.transition);
+router.post('/correctPayrollService', authenticateToken, getPayrolls.correctService);
 
 // Shift Management
 router.post('/getActiveShift', authenticateToken, shiftController.getActive);

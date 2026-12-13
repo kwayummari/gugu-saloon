@@ -374,3 +374,29 @@ Checks: node --test tests/api-performance.test.js tests/order-service.test.js
 Run the existing isolated MySQL integration suite for real SQL/HTTP verification.
 It also reruns migration 015 and checks mobile form requests against admin JSON
 requests, duplicate-safe checkout, role eligibility, payroll, reports and summaries.
+
+## Permanent payroll reconciliation
+
+Deploy migration 016 before restarting the API. The database migration account
+needs permission to create triggers. Validate existing receipt foreign keys on
+a staging copy first. Existing service rows and historical receipt values are
+retained. Historical assignments, categories and pay must be verified from
+records before approval if their saved fields are missing.
+
+Each completed order line is one service and has one worker allocation.
+Checkout rejects split or repeated services. Reconciliation reads the order
+lines directly, shows duplicates and unverified allocations, and lists
+cancelled, refunded and removed lines as exclusions. Refund status records
+an independently verified refund. It does not send funds.
+
+Admin Payroll supports date ranges for daily and monthly reporting, including
+branch, shift, worker and category filters. A branch business day can only be
+approved after its 08:00 EAT cutoff, and approval validates every eligible line
+regardless of UI filters. The day lock serializes checkout and corrections
+against approval. Approved days can be reopened with a recorded reason before
+payment. Paid days cannot be reopened or edited through this workflow.
+Corrections and status changes record the actor, reason and before/after state
+in payroll_audit. Mark paid records a payment made outside this application.
+The UI lists distinct recorded phone numbers separately from transaction,
+service and allocation counts. Existing external payroll approvals or payments
+require a verified import before they can be treated as locked days.

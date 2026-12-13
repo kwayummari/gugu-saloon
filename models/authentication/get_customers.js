@@ -20,7 +20,7 @@ const getCustomers = async (req, res) => {
       const sort = Object.hasOwn(sortOptions,req.body.sort ?? '') ? sortOptions[req.body.sort ?? ''] : null;
       if (!sort) badRequest('Invalid customer ordering.');
       const params = [companyId, branchId];
-      let where = 'o.companyId=? AND o.branchId=?';
+      let where = "o.service_status='completed' AND o.companyId=? AND o.branchId=?";
       if (req.body.date) {
         const date = req.body.date;
         if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date) badRequest('Choose a valid date.');
