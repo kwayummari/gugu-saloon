@@ -20,7 +20,10 @@ function reportFilters(req) {
     if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) badRequest('Choose valid report dates.');
   }
   if (startDate > endDate) badRequest('Start date must not follow end date.');
-  if (![0, 1, '0', '1'].includes(req.body.orderStatus)) badRequest('Choose a valid shift.');
-  return { ...scope, startDate, endDate, shiftTypes: Number(req.body.orderStatus) === 1 ? ['day', 'full_day'] : ['night'] };
+  const { orderStatus } = req.body;
+  if (![0, 1, '0', '1', 'all'].includes(orderStatus)) badRequest('Choose a valid shift.');
+  const shiftTypes = orderStatus === 'all' ? ['day', 'full_day', 'night']
+    : Number(orderStatus) === 1 ? ['day', 'full_day'] : ['night'];
+  return { ...scope, startDate, endDate, shiftTypes };
 }
 module.exports = { branchScope, companyScope, reportFilters, badRequest };

@@ -7,9 +7,10 @@ function reportHandler(mode) {
   return async (req, res) => {
     try {
       const { companyId, branchId, shiftTypes, startDate, endDate } = reportFilters(req);
+      const expenseShiftTypes = req.body.orderStatus === 'all' ? [...shiftTypes, 'unassigned'] : shiftTypes;
       const pool = (await connectionPoolWithRetry()).promise();
       const [rows] = await timedQuery(pool, queries.getOrders,
-        [companyId, branchId, shiftTypes, startDate, endDate, companyId, branchId, startDate, endDate], mode + '_report');
+        [companyId, branchId, shiftTypes, startDate, endDate, expenseShiftTypes, companyId, branchId, startDate, endDate], mode + '_report');
       res.status(200).json(mapReport(rows, mode));
     } catch (error) {
       if (!error.status) console.error('Report failed:', error.message);

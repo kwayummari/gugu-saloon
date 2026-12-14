@@ -2,7 +2,7 @@ const { workerRoleSql } = require('../services/workerRoles');
 // Shared SQL keeps daily and date-range report calculations identical.
 const orderReportQuery = `WITH FilteredOrders AS (
  SELECT o.id AS orderLineId, o.hairDresserId, COALESCE(o.worker_name,hd.name) AS hairDresserName,
- o.name AS orderName, o.date AS orderDate, o.receiptNumber,
+ o.name AS orderName, o.phone AS customerPhone, o.date AS orderDate, o.receiptNumber, o.hairStyleId AS serviceId,
  p.service_type AS serviceType, p.name AS serviceName, p.name AS hairstyleName,
  p.hairDresserAmount, p.officeAmount, p.description, p.costOfHair, p.vishanga, p.amount
  FROM orders o JOIN order_service_prices p ON p.order_line_id=o.id
@@ -10,8 +10,10 @@ const orderReportQuery = `WITH FilteredOrders AS (
  WHERE o.service_status='completed' AND o.companyId=? AND o.branchId=? AND COALESCE(sh.shift_type,'full_day') IN (?)
  AND o.date >= ? AND o.date < DATE_ADD(?, INTERVAL 1 DAY)
 ), ExpensesTotal AS (
- SELECT COALESCE(SUM(amount),0) AS actualExpenses FROM expenses
- WHERE companyId=? AND branchId=? AND date >= ? AND date < DATE_ADD(?, INTERVAL 1 DAY)
+ SELECT COALESCE(SUM(CASE WHEN COALESCE(expense_shift.shift_type,'unassigned') IN (?) THEN ex.amount END),0) AS actualExpenses
+ FROM expenses ex
+ LEFT JOIN shifts expense_shift ON expense_shift.id=ex.shift_id
+ WHERE ex.companyId=? AND ex.branchId=? AND ex.date >= ? AND ex.date < DATE_ADD(?, INTERVAL 1 DAY)
 )
 SELECT f.*,
  SUM(hairDresserAmount) OVER (PARTITION BY hairDresserId) AS totalHairDresserAmount,

@@ -61,6 +61,7 @@ test('concurrent startup requests wait for the same database initialization', as
 test('report filters enforce branch ownership, real dates and day/full-day versus night', () => {
   assert.deepEqual(reportFilters({ body: filters, user: actor }).shiftTypes, ['day', 'full_day']);
   assert.deepEqual(reportFilters({ body: { ...filters, orderStatus: 0 }, user: actor }).shiftTypes, ['night']);
+  assert.deepEqual(reportFilters({ body: { ...filters, orderStatus: 'all' }, user: actor }).shiftTypes, ['day', 'full_day', 'night']);
   for (const change of [{ companyId: 2 }, { branchId: 3 }, { startDate: '2026-02-30' }, { startDate: '2026-12-13' }, { orderStatus: 7 }, { orderStatus: null }]) {
     assert.throws(() => reportFilters({ body: { ...filters, ...change }, user: actor }));
   }
@@ -116,14 +117,31 @@ test('both report contracts retain expense-only days without inventing a worker'
     const row = { orderLineId: null, overallTotalOfficeAmount: 0, overallTotalVishanga: 0, overallTotalCostOfHair: 0,
       overallTotalHairDresserAmount: 0, overallTotalAmountPaid: 0, actualExpenses: 3000, overallTotalExpenses: 3000, actualTotalProfit: -3000 };
     const result = await invoke('models/orders/' + file, name, filters, async (sql, params) => {
-      assert.equal(params.length, 9); assert.equal(mysql.format(sql, params).includes('?'), false); return [[row]];
+      assert.equal(params.length, 10); assert.deepEqual(params[5], params[2]);
+      assert.equal(mysql.format(sql, params).includes('?'), false); return [[row]];
     });
     assert.equal(result.status, 200); assert.deepEqual(result.payload.orders, []); assert.equal(result.payload.actualExpenses ?? result.payload.overallTotalExpenses, 3000);
   }
   for (const sql of [queries.getOrders, queries.getOrdersByRange]) {
-    assert.equal((sql.match(/\?/g) || []).length, 9);
+    assert.equal((sql.match(/\?/g) || []).length, 10);
     assert.doesNotMatch(sql, /DATE\(o.date\)/);
   }
+});
+
+test('financial reports count a customer once across services and normalize Tanzanian phone numbers', () => {
+  const { mapReport } = require('../services/reportService');
+  const rows = [
+    { orderLineId: 1, customerPhone: '0712 345 678', serviceType: 'hairdressing', amount: '25000.10', hairDresserAmount: '9000' },
+    { orderLineId: 2, customerPhone: '+255712345678', serviceType: 'washing', amount: '5000', hairDresserAmount: '2000' },
+    { orderLineId: 3, customerPhone: '00255712345678', serviceType: 'kuchambua', amount: '5000', hairDresserAmount: '3000' },
+    { orderLineId: 4, customerPhone: '', serviceType: 'washing', amount: '5000', hairDresserAmount: '2000' },
+  ];
+  const report = mapReport(rows);
+  assert.equal(report.uniqueCustomers, 1);
+  assert.deepEqual(report.serviceCategories.map(category => [
+    category.uniqueCustomers, category.revenue, category.payroll,
+  ]), [[1, 25000.10, 9000], [1, 10000, 4000], [1, 5000, 3000]]);
+  assert.equal(JSON.stringify(report).includes('712345678'), false);
 });
 
 test('customer pagination groups receipt visits before searching and paging', async () => {

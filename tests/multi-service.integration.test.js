@@ -95,7 +95,7 @@ test('payroll separates all three service types and reports count the receipt on
   const [[shift]] = await pool.query(queries.getShiftStatistics, [1]); assert.equal(shift.orderCount, 2); assert.equal(Number(shift.totalRevenue), 75000);
   const filters = [1,1,['day','full_day'],businessDate(),businessDate()];
   for (const query of [queries.getOrders, queries.getOrdersByRange]) {
-    const [rows] = await pool.query(query, [...filters,1,1,businessDate(),businessDate()]);
+    const [rows] = await pool.query(query, [...filters,filters[2],1,1,businessDate(),businessDate()]);
     assert.equal(rows.length, 4); assert.equal(Number(rows[0].overallTotalAmountPaid),75000);
     assert.equal(new Set(rows.map((row) => row.orderLineId)).size,4);
   }
@@ -264,7 +264,7 @@ test('authenticated admin and mobile HTTP contracts work together on the optimiz
     for (const endpoint of ['getOrders','getOrdersByRange']) {
       const empty=await post(endpoint,emptyFilters);
       assert.equal(empty.status,200,JSON.stringify(empty.body));assert.deepEqual(empty.body.orders,[]);
-      assert.equal(Number(empty.body.actualExpenses??empty.body.overallTotalExpenses),3000);
+      assert.equal(Number(empty.body.actualExpenses??empty.body.overallTotalExpenses),0);
       assert.equal(Number(empty.body.overallTotalAmountPaid),0);
     }
     // Date ranges must include the whole end date for older DATETIME schemas too.
@@ -285,6 +285,11 @@ test('authenticated admin and mobile HTTP contracts work together on the optimiz
     const nightExpenses = await post('getDashboardSummary',{...emptyFilters,orderStatus:0});
     assert.equal(Number(dayExpenses.body.summary.expenses),1200);
     assert.equal(Number(nightExpenses.body.summary.expenses),2400);
+    for (const [orderStatus, amount] of [[1,1200],[0,2400],['all',6600]]) {
+      const report = await post('getOrdersByRange',{...emptyFilters,orderStatus});
+      assert.equal(report.status,200,JSON.stringify(report.body));
+      assert.equal(Number(report.body.actualExpenses),amount);
+    }
     const serviceCounts = (summary) => [summary.hairdressingCustomers, summary.washingCustomers, summary.kuchambuaCustomers].map(Number);
     assert.deepEqual(serviceCounts(emptySummary.body.summary),[0,0,0]);
     const legacySummary = await post('getDashboardSummary',{...filters,startDate:'2000-01-02',endDate:'2000-01-02'});
